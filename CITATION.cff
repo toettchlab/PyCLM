@@ -23,7 +23,7 @@ identifiers:
     value: 10.5281/zenodo.20385964
     description: All versions of PyCLM (Zenodo concept DOI)
 license: MIT
-repository-code: "https://github.com/Harrison-Oatman/PyCLM"
+repository-code: "https://github.com/toettchlab/PyCLM"
 url: "https://pyclm.readthedocs.io"
 abstract: >-
   PyCLM runs many simultaneous closed-loop optogenetic experiments on a

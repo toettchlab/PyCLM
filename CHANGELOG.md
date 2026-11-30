@@ -2,13 +2,13 @@
 
 ## Unreleased
 
-## 1.2.0 — 2026-12-01 (detached runs, watch, run record)
+## 1.2.0 — 2026-11-29 (detached runs, watch, run record)
 
 - **Removed:** the `gui` console command (use `pyclm gui`); the lab's own
   `pyclm_config.toml` at the repository root, which a run started from a
   clone's root picked up as its hardware config; the paper figure notebooks
   in `figures/`; `docs/spikes/`.
-- **Claude Code plugin.** `claude plugin marketplace add Harrison-Oatman/PyCLM`,
+- **Claude Code plugin.** `claude plugin marketplace add toettchlab/PyCLM`,
   then `claude plugin install pyclm@pyclm-plugins`: skills for a first day on
   a new microscope, lab setup, design, running and session records, a lab
   context template with start files for shared microscope PCs, and session
@@ -21,7 +21,6 @@
   The design skill and `documentation/experiment_tomls.md` now say how to
   make an unlit control, that `preview --t` counts timepoints, and how to dry
   run with no microscope yet (the demo's config, `dry_run.yml` and TIFs).
-
 - **`pyclm run --detached`** checks the directory, then starts the run in a
   process of its own and returns. Closing the terminal, ending its process
   tree, or restarting the coding agent that started it no longer stops the

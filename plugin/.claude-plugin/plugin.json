@@ -5,7 +5,7 @@
   "author": {
     "name": "PyCLM contributors"
   },
-  "homepage": "https://github.com/Harrison-Oatman/PyCLM",
-  "repository": "https://github.com/Harrison-Oatman/PyCLM",
+  "homepage": "https://github.com/toettchlab/PyCLM",
+  "repository": "https://github.com/toettchlab/PyCLM",
   "keywords": ["microscopy", "optogenetics", "micro-manager", "pyclm"]
 }

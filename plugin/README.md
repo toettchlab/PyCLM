@@ -13,14 +13,14 @@ later.
 On the computer that runs the microscope, with Claude Code installed:
 
 ```bash
-claude plugin marketplace add Harrison-Oatman/PyCLM
+claude plugin marketplace add toettchlab/PyCLM
 claude plugin install pyclm@pyclm-plugins
 ```
 
 Start a new session afterwards; the start note and the `pyclm-*` skills
 come with it. `claude plugin marketplace update pyclm-plugins`, then
 `claude plugin update pyclm@pyclm-plugins`, picks up later changes. To try
-an unreleased branch, add the marketplace as `Harrison-Oatman/PyCLM@<branch>`.
+an unreleased branch, add the marketplace as `toettchlab/PyCLM@<branch>`.
 
 The start-of-session note needs `python` (3.11 or later; 3.8 to 3.10 also
 work) on the `PATH` of the shell Claude Code uses: check `python

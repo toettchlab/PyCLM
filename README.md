@@ -18,12 +18,12 @@ experiments with you, using the `pyclm` commands below. On the microscope PC,
 with Claude Code installed:
 
 ```bash
-claude plugin marketplace add Harrison-Oatman/PyCLM
+claude plugin marketplace add toettchlab/PyCLM
 claude plugin install pyclm@pyclm-plugins
 claude
 ```
 
-![](https://raw.githubusercontent.com/Harrison-Oatman/PyCLM/main/documentation/imgs/plugin/six_steps.svg "The six steps of a run")
+![](https://raw.githubusercontent.com/toettchlab/PyCLM/main/documentation/imgs/plugin/six_steps.svg "The six steps of a run")
 
 [Using PyCLM with Claude Code](https://pyclm.readthedocs.io/en/latest/agent_skills.html)
 covers setup, launching on a shared microscope PC, each step of a run,
@@ -39,7 +39,7 @@ number of simultaneous experiments is limited mainly by the hardware. Data
 is written as the run goes (OME-Zarr by default), and ImageJ hyperstacks are
 exported at the end.
 
-![](https://raw.githubusercontent.com/Harrison-Oatman/PyCLM/main/documentation/imgs/pyclm-overview.png "PyCLM Overview")
+![](https://raw.githubusercontent.com/toettchlab/PyCLM/main/documentation/imgs/pyclm-overview.png "PyCLM Overview")
 
 ## Start here
 

@@ -36,9 +36,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Harrison-Oatman/PyCLM"
+Homepage = "https://github.com/toettchlab/PyCLM"
 Documentation = "https://pyclm.readthedocs.io"
-Issues = "https://github.com/Harrison-Oatman/PyCLM/issues"
+Issues = "https://github.com/toettchlab/PyCLM/issues"
 
 # The lab's microscope: pymmcore must speak the same Micro-Manager device
 # interface as the installed device adapters. The Mightex Polygon DMD adapter

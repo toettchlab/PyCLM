@@ -40,7 +40,7 @@ develop and release from here on.
 1. **Publish to PyPI as `pyclm`, version `2.0.0`.** This release breaks
    the TOML schema, storage format, and developer API, so it is a major
    version. Configure the trusted publisher on PyPI (project `pyclm`,
-   repo `Harrison-Oatman/PyCLM`, workflow `publish.yml`, environment
+   repo `toettchlab/PyCLM`, workflow `publish.yml`, environment
    `pypi`); do a first upload to TestPyPI. Then
    `pip install pyclm` / `uv tool install pyclm` works.
 2. **One version source.** Either keep `version` static in
@@ -113,7 +113,7 @@ by stating what was not verified.
 **Shipping them.** Make the repository a Claude Code plugin marketplace
 (`.claude-plugin/marketplace.json` listing one plugin whose `skills/`
 are these), so a researcher runs `/plugin marketplace add
-Harrison-Oatman/PyCLM` once, with no clone. The skills cite files by
+toettchlab/PyCLM` once, with no clone. The skills cite files by
 repository path; for pip users, the documentation links should point at
 readthedocs instead. Settle this before publishing them.
 

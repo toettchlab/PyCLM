@@ -19,7 +19,7 @@ Start here
 
   .. code-block:: bash
 
-     claude plugin marketplace add Harrison-Oatman/PyCLM
+     claude plugin marketplace add toettchlab/PyCLM
      claude plugin install pyclm@pyclm-plugins
 
 - **See what it can do:** the :doc:`method_zoo` shows every built-in pattern
