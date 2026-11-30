@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 1.2.0 — 2026-12-01 (detached runs, watch, run record)
+## 1.2.0 — 2026-11-29 (detached runs, watch, run record)
 
 - **Removed:** the `gui` console command (use `pyclm gui`); the lab's own
   `pyclm_config.toml` at the repository root, which a run started from a
