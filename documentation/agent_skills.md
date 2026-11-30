@@ -23,7 +23,7 @@ On the microscope PC:
 2. Install the plugin:
 
    ```bash
-   claude plugin marketplace add Harrison-Oatman/PyCLM
+   claude plugin marketplace add toettchlab/PyCLM
    claude plugin install pyclm@pyclm-plugins
    ```
 
@@ -275,7 +275,7 @@ message: the design questions, the approval, and which PyCLM install to use.
 
 Three of the skills (`pyclm-microscope-bringup`, `pyclm-design-experiment`,
 `pyclm-write-pattern-method`) are also in
-[`.claude/skills/`](https://github.com/Harrison-Oatman/PyCLM/tree/main/.claude/skills).
+[`.claude/skills/`](https://github.com/toettchlab/PyCLM/tree/main/.claude/skills).
 Start Claude Code in a clone of PyCLM to use them, or copy them into another
 folder's `.claude/skills/`. Everything Claude does is a `pyclm` command you
 can run yourself ([the `pyclm` command](command_line.md)).

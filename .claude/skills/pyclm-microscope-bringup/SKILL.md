@@ -14,7 +14,7 @@ named below are under `documentation/` and `docs/`. After a plain pip
 install, read the same pages on https://pyclm.readthedocs.io (for
 example `documentation/first_time_setup.md` is
 https://pyclm.readthedocs.io/en/latest/first_time_setup.html) and the
-`docs/` notes on https://github.com/Harrison-Oatman/PyCLM/tree/main/docs.
+`docs/` notes on https://github.com/toettchlab/PyCLM/tree/main/docs.
 
 ## 0. Take an inventory of the rig
 
@@ -188,5 +188,5 @@ in its `config_template.toml` and say so in the report.
 When something fails, collect `log.log`, `status.json` and the
 `pyclm check` output before proposing a fix. Read `docs/known-issues.md`,
 which may already describe it. If it is a PyCLM bug, help the researcher
-open an issue at https://github.com/Harrison-Oatman/PyCLM/issues with
+open an issue at https://github.com/toettchlab/PyCLM/issues with
 those files and the rig inventory.

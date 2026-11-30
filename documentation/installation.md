@@ -22,7 +22,7 @@ clone the repository; `uv sync` installs everything including the viewer and
 the test tools:
 
 ```bash
-git clone https://github.com/Harrison-Oatman/PyCLM.git
+git clone https://github.com/toettchlab/PyCLM.git
 cd PyCLM
 uv sync                      # add --extra cellpose for CellposeSAM
 ```
