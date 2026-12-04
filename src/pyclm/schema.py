@@ -82,6 +82,39 @@ def _check_device_properties(table: dict) -> dict:
     return table
 
 
+class ZStack(Strict):
+    """
+    A z-stack, ``z_stack = { from_um = -10, to_um = 10, step_um = 2 }``:
+    focus offsets in micrometers from each position's own (home) z, both ends
+    included. The stimulation is never stacked: it is one frame at the home z.
+    """
+
+    from_um: float = Field(..., description="first offset from the home z, um")
+    to_um: float = Field(..., description="last offset from the home z, um")
+    step_um: float = Field(..., gt=0, description="spacing of the slices, um")
+
+    @model_validator(mode="after")
+    def _range(self):
+        if self.to_um < self.from_um:
+            raise ValueError(
+                f"z_stack to_um ({self.to_um}) is below from_um ({self.from_um}); "
+                "slices are taken from from_um up to to_um"
+            )
+        if len(self.offsets()) > MAX_Z_SLICES:
+            raise ValueError(
+                f"z_stack has {len(self.offsets())} slices; at most {MAX_Z_SLICES}"
+            )
+        return self
+
+    def offsets(self) -> list[float]:
+        """The offsets from the home z, from ``from_um`` to ``to_um`` (included)."""
+        n = int(np.floor((self.to_um - self.from_um) / self.step_um + 1e-6)) + 1
+        return [round(self.from_um + k * self.step_um, 6) for k in range(n)]
+
+
+MAX_Z_SLICES = 500
+
+
 class ImagingDefaults(Strict):
     """Defaults for every imaging channel."""
 
@@ -92,6 +125,11 @@ class ImagingDefaults(Strict):
     save: bool = Field(True, description="record the frames")
     binning: int = Field(
         1, ge=1, description="camera binning, the same for every channel"
+    )
+    z_stack: ZStack | None = Field(
+        None,
+        description="acquire each imaging channel as a z-stack around the "
+        "position's home z (default: one frame at the home z)",
     )
     config_groups: dict[str, str] = Field(
         default_factory=dict, description="group = preset, applied to imaging channels"
@@ -112,6 +150,11 @@ class ChannelOverride(Strict):
 
     exposure: float | None = Field(None, gt=0, description="exposure in ms")
     every_t: int | None = Field(None, ge=1, description="acquire every N timepoints")
+    z_stack: ZStack | Literal[False] | None = Field(
+        None,
+        description="this channel's z-stack; false: one frame at the home z "
+        "(default: the [imaging] z_stack)",
+    )
     config_groups: dict[str, str] = Field(
         default_factory=dict, description="group = preset"
     )
@@ -258,6 +301,11 @@ class SegmentationTable(MethodTable):
         "them, and all must be acquired at the same timepoints. Default: only the "
         "channel being segmented",
     )
+    z_projection: Literal["none", "max"] = Field(
+        "none",
+        description="for a z-stacked channel: give the method the whole "
+        '(z, height, width) stack ("none") or its maximum projection ("max")',
+    )
 
     @field_validator("channels")
     @classmethod
@@ -367,6 +415,12 @@ class ExperimentConfig(Strict):
                     f"({cadences}); a multi-channel segmentation needs every "
                     "channel at the same timepoints"
                 )
+            stacks = {c: self.channel_z_offsets(c) for c in seg.channels}
+            if len({tuple(v) if v else None for v in stacks.values()}) > 1:
+                raise ValueError(
+                    f"{table} channels have different z_stack settings ({stacks}); "
+                    "a multi-channel segmentation needs the same slices in every channel"
+                )
         if self.tracking is not None:
             name = self.tracking.segmentation
             have = self.segmentation_names
@@ -386,6 +440,14 @@ class ExperimentConfig(Strict):
     @property
     def channel_names(self) -> list[str]:
         return list(self.channels.presets)
+
+    def channel_z_offsets(self, preset: str) -> list[float] | None:
+        """The z-stack offsets of an imaging channel (its override, else [imaging]), or None."""
+        ov = self.channels.overrides.get(preset)
+        if ov is not None and ov.z_stack is not None:
+            return None if ov.z_stack is False else ov.z_stack.offsets()
+        z = self.imaging.z_stack
+        return None if z is None else z.offsets()
 
     def channel_every_t(self, preset: str) -> int:
         """The every_t an imaging channel is acquired at (its override, else [imaging])."""
@@ -433,6 +495,9 @@ class ExperimentConfig(Strict):
         imaging.every_t = self.imaging.every_t
         imaging.save = self.imaging.save
         imaging.binning = self.imaging.binning
+        imaging.z_offsets_um = (
+            None if self.imaging.z_stack is None else self.imaging.z_stack.offsets()
+        )
 
         channels = {}
         for preset in self.channels.presets:
@@ -445,6 +510,10 @@ class ExperimentConfig(Strict):
                     cfg.exposure = ov.exposure
                 if ov.every_t is not None:
                     cfg.every_t = ov.every_t
+                if ov.z_stack is False:
+                    cfg.z_offsets_um = None
+                elif ov.z_stack is not None:
+                    cfg.z_offsets_um = ov.z_stack.offsets()
                 cfg.update_config_groups(_groups(ov.config_groups))
                 cfg.update_device_properties(_props(ov.device_properties))
             channels[preset] = cfg
@@ -469,12 +538,17 @@ class ExperimentConfig(Strict):
                 self.segmentation.method,
                 save_output=self.segmentation.save,
                 channels=self.segmentation.channels,
+                z_projection=self.segmentation.z_projection,
                 **self.segmentation.kwargs,
             )
         )
         segmentations = {
             n: SegmentationConfig(
-                t.method, save_output=t.save, channels=t.channels, **t.kwargs
+                t.method,
+                save_output=t.save,
+                channels=t.channels,
+                z_projection=t.z_projection,
+                **t.kwargs,
             )
             for n, t in self.segmentations.items()
         }
@@ -608,6 +682,12 @@ class AcquisitionConfig(Strict):
         False,
         description="set exposure and binning before every frame; by default they "
         "are set only when the camera reports other values",
+    )
+    z_settle_seconds: float = Field(
+        0.0,
+        ge=0,
+        description="seconds to wait after each focus step of a z-stack, after the "
+        "hardware reports ready (the first slice settles like any frame)",
     )
 
 

@@ -200,6 +200,7 @@ class AcquisitionPlan:
             channels = []
             every_t = {}
             binning = {}
+            z_offsets = {}
             if stim_name is not None:
                 channels.append(
                     useq.Channel(
@@ -219,6 +220,8 @@ class AcquisitionPlan:
                 )
                 every_t[cname] = int(cfg.every_t)
                 binning[cname] = int(cfg.binning)
+                if getattr(cfg, "z_offsets_um", None):
+                    z_offsets[cname] = [float(v) for v in cfg.z_offsets_um]
 
             meta = {
                 "experiment": name,
@@ -228,6 +231,9 @@ class AcquisitionPlan:
                 "every_t": every_t,
                 "pattern_every_t": int(exp.pattern.every_t),
                 "binning": binning,
+                # z-stacks: {channel: offsets from the home z, um} (the
+                # stimulation is always one frame at the home z)
+                **({"z_offsets_um": z_offsets} if z_offsets else {}),
                 "pattern_requires": cls._requirements_by_name(
                     exp, stim_name, requirements.get(name)
                 ),
@@ -595,10 +601,12 @@ class AcquisitionPlan:
             if ev.kind == "position":
                 total += move_s
             elif ev.kind == "acquire":
-                per_frame = (
-                    settle_s
-                    + self.imaging_config(ev.experiment, ev.channel).exposure / 1000.0
-                )
+                cfg = self.imaging_config(ev.experiment, ev.channel)
+                per_frame = settle_s + cfg.exposure / 1000.0
+                z = getattr(cfg, "z_offsets_um", None)
+                if z and not ev.is_stim:
+                    # a z-stack: one exposure per slice, one settle
+                    per_frame = settle_s + len(z) * cfg.exposure / 1000.0
                 tiles = getattr(self.schedule.positions[ev.experiment], "tiles", None)
                 n = len(tiles) if tiles else 1
                 # a grid: every tile is moved to, settled and exposed

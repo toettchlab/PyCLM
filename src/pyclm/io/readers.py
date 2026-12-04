@@ -57,7 +57,16 @@ class GroupData(ABC):
         """Slots that hold at least one written channel, ascending."""
 
     @abstractmethod
-    def frame(self, i: int, channel: str) -> np.ndarray | None: ...
+    def frame(self, i: int, channel: str) -> np.ndarray | None:
+        """One 2D frame; for a z-stacked group, the maximum projection of the stack."""
+
+    # z-stacks (groups with ``z_offsets_um``); a plain group has none
+    z_offsets_um: tuple[float, ...] | None = None
+
+    def stack(self, i: int, channel: str) -> np.ndarray | None:
+        """The ``(z, height, width)`` stack of a slot (a plain frame gets a z axis of one)."""
+        fr = self.frame(i, channel)
+        return None if fr is None else fr[None]
 
     @abstractmethod
     def labels(
@@ -178,6 +187,8 @@ class _ZarrGroup(GroupData):
         self.timepoints = int(meta["timepoints"])
         self.binning = int(meta["binning"])
         self.interval_s = meta.get("interval_seconds")
+        z = meta.get("z_offsets_um")
+        self.z_offsets_um = tuple(float(v) for v in z) if z else None
         self.pixel_size_um = None
         try:
             import zarr
@@ -206,7 +217,7 @@ class _ZarrGroup(GroupData):
 
     @property
     def shape(self):
-        return tuple(int(v) for v in self._arr.shape[2:])
+        return tuple(int(v) for v in self._arr.shape[-2:])
 
     @property
     def label_names(self):
@@ -223,7 +234,9 @@ class _ZarrGroup(GroupData):
             base = self._path / "labels" / str(labels) / "0"
         else:
             base = self._path / "0"
-        return (base / f"{i}.{c}.0.0").exists()
+        # a stacked image has a z axis: its chunk keys have one more ".0"
+        zeros = ".0" * (3 if self.z_offsets_um and not (labels or tracks) else 2)
+        return (base / f"{i}.{c}{zeros}").exists()
 
     def acquired(self):
         return [
@@ -233,7 +246,22 @@ class _ZarrGroup(GroupData):
         ]
 
     def frame(self, i, channel):
+        fr = self.stack(i, channel) if self.z_offsets_um else self._frame(i, channel)
+        if fr is not None and self.z_offsets_um:
+            return fr.max(axis=0)
+        return fr
+
+    def _frame(self, i, channel):
         c = self.channels.index(channel)
+        if not self._chunk_exists(i, c):
+            return None
+        return np.asarray(self._arr[i, c])
+
+    def stack(self, i, channel):
+        if not self.z_offsets_um:
+            return super().stack(i, channel)
+        c = self.channels.index(channel)
+        # the slices of one stack are written together; the first stands for all
         if not self._chunk_exists(i, c):
             return None
         return np.asarray(self._arr[i, c])
@@ -488,7 +516,15 @@ class _HDF5Group(GroupData):
         return [i for i in range(self.timepoints) if self._dset(i, "data") is not None]
 
     def frame(self, i, channel):
-        return self._dset(i, "data")
+        fr = self._dset(i, "data")
+        # a z-stack (z, height, width): its maximum projection
+        return fr.max(axis=0) if fr is not None and fr.ndim == 3 else fr
+
+    def stack(self, i, channel):
+        fr = self._dset(i, "data")
+        if fr is None:
+            return None
+        return fr if fr.ndim == 3 else fr[None]
 
     def labels(self, i, channel, name="segmentation"):
         if name != "segmentation":

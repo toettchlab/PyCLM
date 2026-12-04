@@ -72,6 +72,7 @@ class MicroscopeProcess(BaseProcess):
         stimulation_timing: str = "camera",
         reapply_camera_settings: bool = False,
         max_consecutive_errors: int = 10,
+        z_settle_seconds: float = 0.0,
     ):
         super().__init__(stop_event, name="microscope")
         self.core = core
@@ -128,6 +129,10 @@ class MicroscopeProcess(BaseProcess):
         # exposure and binning are set only when the camera has other values
         self.reapply_camera_settings = reapply_camera_settings
         self.camera_sets_skipped = 0
+        # seconds to wait after each focus step of a z-stack (after
+        # waitForSystem); the first slice settles like any other frame
+        self.z_settle_s = float(z_settle_seconds)
+        self.stacks_acquired = 0
         # seconds to wait for the SLM buffer to answer an update_pattern_event
         self.slm_await_s = slm_await_s
         self.max_consecutive_errors = max_consecutive_errors
@@ -337,7 +342,8 @@ class MicroscopeProcess(BaseProcess):
             f"{self.config_sets_skipped} config group set(s) and "
             f"{self.camera_sets_skipped} exposure/binning set(s) skipped, "
             f"{self.shutter_exposures} stimulation(s) by shutter, "
-            f"{self.skipped_acquisitions} blank stimulation(s) skipped"
+            f"{self.skipped_acquisitions} blank stimulation(s) skipped, "
+            f"{self.stacks_acquired} z-stack(s)"
         )
 
     def handle_config_update(self, config_groups: list[ConfigGroup]):
@@ -625,6 +631,9 @@ class MicroscopeProcess(BaseProcess):
         geometry = getattr(aq_event.position, "geometry", None)
         if tiles and geometry is not None:
             image = self._acquire_grid(aq_event, tiles, geometry)
+        elif getattr(aq_event, "is_stack", False):
+            self._settle()
+            image = self._acquire_stack(aq_event)
         else:
             self._settle()
             logger.info(
@@ -683,10 +692,55 @@ class MicroscopeProcess(BaseProcess):
                 f"{self.t(): .3f}| tile {k + 1}/{len(tiles)} of "
                 f"{aq_event.experiment_name}: {aq_event.exposure_time_ms}ms"
             )
-            frames.append(self.capture(aq_event))
+            if getattr(aq_event, "is_stack", False):
+                frames.append(self._acquire_stack(aq_event))
+            else:
+                frames.append(self.capture(aq_event))
         if any(f is None for f in frames):
             return None  # light only: no frame to stitch
+        if getattr(aq_event, "is_stack", False):
+            # stitch each slice across the tiles
+            return np.stack(
+                [
+                    stitch([f[z] for f in frames], geometry, aq_event.binning)
+                    for z in range(len(aq_event.z_offsets_um))
+                ]
+            )
         return stitch(frames, geometry, aq_event.binning)
+
+    def _acquire_stack(self, aq_event: AcquisitionEvent) -> np.ndarray:
+        """
+        A z-stack at the current position: one frame per offset of
+        ``aq_event.z_offsets_um`` from the home z (the focus position the
+        stage is at now), then back to the home z, so that the next channel
+        and the stimulation are taken there. Returns ``(z, height, width)``.
+        """
+        core = self.core
+        offsets = aq_event.z_offsets_um
+        home = float(core.getZPosition())
+        frames, positions = [], []
+        self.position_mover.stack_begin(core)
+        try:
+            for k, dz in enumerate(offsets):
+                core.setPosition(home + float(dz))
+                core.waitForSystem()
+                if k > 0 and self.z_settle_s > 0:
+                    sleep(self.z_settle_s)
+                positions.append(float(core.getZPosition()))
+                logger.info(
+                    f"{self.t(): .3f}| z {k + 1}/{len(offsets)} "
+                    f"({dz:+g} um) of {aq_event.experiment_name}: "
+                    f"{aq_event.exposure_time_ms}ms"
+                )
+                frames.append(np.asarray(self.capture(aq_event)))
+        finally:
+            # always home again: the stimulation must find the home z
+            self.position_mover.stack_end(core, home)
+            core.waitForSystem()
+        aq_event.z_home_um = home
+        aq_event.z_positions_um = positions
+        self.stacks_acquired += 1
+        return np.stack(frames)
 
     def capture(self, aq_event: AcquisitionEvent):
         """

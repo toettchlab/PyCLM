@@ -93,6 +93,7 @@ class AcquisitionEvent:
         devices: list[DeviceProperty] | None = None,
         save_output=True,
         binning: int = 1,
+        z_offsets_um: list[float] | None = None,
     ):
         self.id = uuid4()
 
@@ -135,11 +136,24 @@ class AcquisitionEvent:
 
         self.channel_id = channel_id
 
+        # a z-stack: focus offsets (um) from the home z, one frame each; the
+        # frame is then (z, height, width). None: one frame at the home z
+        self.z_offsets_um = list(z_offsets_um) if z_offsets_um else None
+        # the home z and the focus position of each slice, as the microscope
+        # reported them (filled in when the stack is taken)
+        self.z_home_um: float | None = None
+        self.z_positions_um: list[float] | None = None
+
         # settings changed at runtime for this channel and in force for this
         # frame, {frames-table column: value} (see core/settings.py)
         self.overrides: dict = {}
 
         self.pixel_width_um = None
+
+    @property
+    def is_stack(self) -> bool:
+        """Whether this event takes a z-stack (its frame is (z, height, width))."""
+        return bool(self.z_offsets_um)
 
     @property
     def t_index(self) -> int:
@@ -181,6 +195,10 @@ class AcquisitionEvent:
         attrs["exposure_time_ms"] = self.exposure_time_ms
         attrs["needs_slm"] = self.needs_slm
         attrs["binning"] = self.binning
+        if self.z_offsets_um:
+            attrs["z_offsets_um"] = json.dumps(self.z_offsets_um)
+            attrs["z_home_um"] = str(self.z_home_um)
+            attrs["z_positions_um"] = json.dumps(self.z_positions_um)
 
         attrs["index"] = json.dumps(self.index)
 
