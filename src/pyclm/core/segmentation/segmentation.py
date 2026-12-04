@@ -55,3 +55,15 @@ class SegmentationMethod:
 
     def segment(self, data: np.ndarray) -> np.ndarray:
         raise NotImplementedError("base_model does not implement segment")
+
+    def segment_stack(self, data: np.ndarray) -> np.ndarray:
+        """
+        Labels for a z-stack: ``data`` is ``(z, height, width)``, or
+        ``(z, height, width, channel)`` for a multi-channel table. Return 2D
+        labels in camera coordinates, or 3D labels ``(z, height, width)``,
+        which the pipeline projects along z (maximum).
+
+        By default the method segments the stack's maximum projection with
+        :meth:`segment`; a method that works in 3D overrides this.
+        """
+        return self.segment(np.asarray(data).max(axis=0))

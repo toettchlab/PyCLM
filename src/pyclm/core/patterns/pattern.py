@@ -10,7 +10,7 @@ import numpy as np
 from h5py import File
 from natsort import natsorted
 
-from ..datatypes import AcquisitionData, SegmentationData
+from ..datatypes import AcquisitionData, SegmentationData, frame_plane
 from ..experiments import Experiment
 from ..kinds import DEFAULT_SEGMENTATION, base_kind, seg_kind
 from ..measure import Regions
@@ -266,13 +266,14 @@ class PatternContext:
 
     def _latest_array(self, channel_id: UUID, kind: str):
         data = self._state.latest(channel_id, kind)
-        return None if data is None else data.data
+        # a z-stack reaches a pattern method as its maximum projection
+        return None if data is None else frame_plane(data)
 
     @staticmethod
     def _unwrap(kind: str, data):
         if kind == "tracks":
             return Tracks(data.labels, data.rows)
-        return data.data
+        return frame_plane(data)
 
     # ----------------------------------------------------------- current
     def raw(self, channel_name: str) -> np.ndarray:
@@ -280,6 +281,20 @@ class PatternContext:
         cid = self._get_channel_id(channel_name)
         self._require(cid, "raw", f"Raw data for channel '{channel_name}'")
         return self._latest_array(cid, "raw")
+
+    def raw_stack(self, channel_name: str) -> np.ndarray:
+        """
+        The raw z-stack of a channel, ``(z, height, width)``; ``raw`` gives
+        its maximum projection. For a channel without a z-stack, the frame
+        with a z axis of one.
+        """
+        cid = self._get_channel_id(channel_name)
+        self._require(cid, "raw", f"Raw data for channel '{channel_name}'")
+        data = self._state.latest(cid, "raw")
+        if data is None:
+            return None
+        image = np.asarray(data.data)
+        return image if getattr(data.event, "is_stack", False) else image[None]
 
     def segmentation(
         self, channel_name: str, name: str = DEFAULT_SEGMENTATION

@@ -5,7 +5,7 @@ from typing import ClassVar
 import numpy as np
 
 from .base_process import PipelineProcess
-from .datatypes import AcquisitionData, SegmentationData
+from .datatypes import AcquisitionData, SegmentationData, project_stack
 from .experiments import Experiment
 from .kinds import DEFAULT_SEGMENTATION, base_kind, seg_name
 from .segmentation import SegmentationMethod
@@ -55,6 +55,9 @@ class SegmentationProcess(PipelineProcess):
         self._pending: dict[tuple, dict[str, AcquisitionData]] = {}
         # (experiment, name) -> the [segmentation] table's channels, or None
         self._channels: dict[tuple[str, str], list[str] | None] = {}
+        # (experiment, name) -> the table's z_projection ("none" or "max")
+        self._z_projection: dict[tuple[str, str], str] = {}
+        self._warned_3d_labels: set[tuple[str, str]] = set()
 
     def initialize(self):
         self.initialized = True
@@ -110,6 +113,9 @@ class SegmentationProcess(PipelineProcess):
 
         model = model_class(experiment_name, **method_kwargs)
         self._channels[(experiment_name, name)] = getattr(cfg, "channels", None)
+        self._z_projection[(experiment_name, name)] = getattr(
+            cfg, "z_projection", "none"
+        )
 
         this_resource_request = model.request_resource()
 
@@ -168,9 +174,29 @@ class SegmentationProcess(PipelineProcess):
             data_to_seg = aq_data.data if frames is None else frames[0].data
         else:
             data_to_seg = stack_channels(frames)
-        segmented = model.segment(data_to_seg)
-
         event = aq_data.event
+        is_stack = getattr(event, "is_stack", False)
+        if is_stack and self._z_projection.get((experiment_name, name)) == "max":
+            # z_projection = "max": the method sees one 2D image (or (H, W, C))
+            data_to_seg = project_stack(data_to_seg)
+            is_stack = False
+        if is_stack:
+            segmented = model.segment_stack(data_to_seg)
+        else:
+            segmented = model.segment(data_to_seg)
+
+        if is_stack and np.ndim(segmented) == 3:
+            # labels of the whole stack: the pipeline (patterns, tracking,
+            # storage) works in camera coordinates, so they are projected
+            key = (experiment_name, name)
+            if key not in self._warned_3d_labels:
+                self._warned_3d_labels.add(key)
+                logger.info(
+                    f"{experiment_name}: segmentation '{name}' returned 3D labels; "
+                    "using their maximum projection along z"
+                )
+            segmented = project_stack(segmented)
+
         seg_data = SegmentationData(event, segmented, name)
 
         return seg_data

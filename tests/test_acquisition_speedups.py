@@ -245,6 +245,7 @@ def test_acquisition_table_in_pyclm_config():
         "camera_capture": "snap",
         "stimulation_timing": "camera",
         "reapply_camera_settings": False,
+        "z_settle_seconds": 0.0,
     }
     cfg = validate_model(
         PyclmConfig,

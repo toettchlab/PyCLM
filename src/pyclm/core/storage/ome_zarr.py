@@ -45,6 +45,7 @@ from .base import (
     FrameWriter,
     cadence_groups,
     image_shape,
+    z_step_um,
 )
 
 logger = logging.getLogger(__name__)
@@ -150,20 +151,30 @@ def _compressor():
 
 
 def ngff_image_attrs(
-    name, axes_scale, channel_names, unit_time="second", unit_space="micrometer"
+    name,
+    axes_scale,
+    channel_names,
+    unit_time="second",
+    unit_space="micrometer",
+    with_z=False,
 ):
-    """NGFF 0.4 multiscales + omero attributes for a (t, c, y, x) image."""
+    """NGFF 0.4 multiscales + omero attributes for a (t, c[, z], y, x) image."""
+    axes = [
+        {"name": "t", "type": "time", "unit": unit_time},
+        {"name": "c", "type": "channel"},
+    ]
+    if with_z:
+        axes.append({"name": "z", "type": "space", "unit": unit_space})
+    axes += [
+        {"name": "y", "type": "space", "unit": unit_space},
+        {"name": "x", "type": "space", "unit": unit_space},
+    ]
     return {
         "multiscales": [
             {
                 "version": NGFF_VERSION,
                 "name": name,
-                "axes": [
-                    {"name": "t", "type": "time", "unit": unit_time},
-                    {"name": "c", "type": "channel"},
-                    {"name": "y", "type": "space", "unit": unit_space},
-                    {"name": "x", "type": "space", "unit": unit_space},
-                ],
+                "axes": axes,
                 "datasets": [
                     {
                         "path": "0",
@@ -322,12 +333,16 @@ class OMEZarrWriter(FrameWriter):
             h, w = image_shape(core, g.binning, geometry)
             px = self._pixel_size_um * g.binning
             img_group = root.create_group(g.name)
+            z = g.z_offsets_um
             _update_attrs(
                 img_group,
                 ngff_image_attrs(
                     f"{exp_name}/{g.name}",
-                    [g.every_t * plan.interval_s, 1.0, px, px],
+                    [g.every_t * plan.interval_s, 1.0]
+                    + ([z_step_um(z)] if z else [])
+                    + [px, px],
                     g.channels,
+                    with_z=bool(z),
                 ),
                 "writing image metadata",
             )
@@ -342,14 +357,18 @@ class OMEZarrWriter(FrameWriter):
                     "binning": g.binning,
                     "timepoints": g.timepoints,
                     "interval_seconds": plan.interval_s,
+                    # z-stack: offsets from each position's home z, um; the
+                    # labels of a stacked group are 2D (projected along z)
+                    "z_offsets_um": None if z is None else list(z),
                 },
                 "writing group metadata",
                 key="pyclm",
             )
+            zdims = (len(z),) if z else ()
             store.images[g.name] = img_group.create_array(
                 "0",
-                shape=(g.timepoints, len(g.channels), h, w),
-                chunks=(1, 1, h, w),
+                shape=(g.timepoints, len(g.channels), *zdims, h, w),
+                chunks=(1, 1, *(1,) * len(zdims), h, w),
                 dtype="uint16",
                 compressors=_compressor(),
                 fill_value=0,
@@ -447,6 +466,11 @@ class OMEZarrWriter(FrameWriter):
                         "t_stop": g.t_stop,
                         "binning": g.binning,
                         "timepoints": g.timepoints,
+                        **(
+                            {"z_offsets_um": list(g.z_offsets_um)}
+                            if g.z_offsets_um
+                            else {}
+                        ),
                     }
                     for g in groups
                 },
@@ -641,16 +665,18 @@ class OMEZarrWriter(FrameWriter):
         writer tolerated this by resizing datasets; the simulator relies on it).
         """
         arr = store.images[g.name]
-        if tuple(arr.shape[2:]) == tuple(shape):
+        # only height and width are fitted; a z-stack's depth is planned
+        shape = tuple(shape)[-2:]
+        if tuple(arr.shape[-2:]) == shape:
             return
         if g.name in store.written_groups:
             raise ValueError(
-                f"frame shape {shape} does not match {g.name} array {arr.shape[2:]}"
+                f"frame shape {shape} does not match {g.name} array {arr.shape[-2:]}"
             )
-        logger.info(f"{g.name}: resizing arrays from {arr.shape[2:]} to {shape}")
+        logger.info(f"{g.name}: resizing arrays from {arr.shape[-2:]} to {shape}")
         _resize(
             arr,
-            (arr.shape[0], arr.shape[1], *shape),
+            (*arr.shape[:-2], *shape),
             f"{g.name}: fitting the frame shape",
         )
         extras = [a for (gname, _n), a in store.labels.items() if gname == g.name]

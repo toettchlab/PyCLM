@@ -130,9 +130,12 @@ class HDF5WriterV1(FrameWriter):
                 experiment = self.experiments[ds.experiment]
                 shape = image_shape(core, ds.config.binning)
                 prefix = f"{ds.t:05d}/{ds.group}"
+                z = getattr(ds.config, "z_offsets_um", None)
+                # a z-stack is one (z, height, width) dataset per timepoint
+                frame_shape = (len(z), *shape) if z and not ds.is_stim else shape
 
                 self._create_frame_dataset(
-                    f, f"{prefix}/data", shape, np.uint16, ds.config
+                    f, f"{prefix}/data", frame_shape, np.uint16, ds.config
                 )
                 if experiment.segmentation.save:
                     self._create_frame_dataset(
@@ -175,7 +178,12 @@ class HDF5WriterV1(FrameWriter):
     ):
         extra = {"compression": "gzip", "compression_opts": 4} if compress else {}
         dset = f.create_dataset(
-            path, shape=(0, 0), maxshape=maxshape, dtype=dtype, chunks=True, **extra
+            path,
+            shape=(0,) * len(maxshape),
+            maxshape=maxshape,
+            dtype=dtype,
+            chunks=True,
+            **extra,
         )
         self._preallocate_attrs(dset, config)
 
@@ -226,7 +234,7 @@ class HDF5WriterV1(FrameWriter):
             path = f"{ds.t:05d}/{ds.group}/data"
             try:
                 dset = f[path]
-                if dset.shape == (0, 0) and not bool(dset.attrs.get("skipped", False)):
+                if 0 in dset.shape and not bool(dset.attrs.get("skipped", False)):
                     return False
             except KeyError:
                 return False

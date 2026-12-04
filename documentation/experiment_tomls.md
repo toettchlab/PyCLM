@@ -91,6 +91,45 @@ inside `[stimulation]`, where they apply to those acquisitions only.
 default 10), `every_t` (default 1), `save` (default true) and `binning`
 (default 1; the same for every channel).
 
+**Z-stacks** (optional). `z_stack = { from_um = -10, to_um = 10, step_um = 2 }`
+in `[imaging]` takes every imaging channel as a z-stack: one frame per
+focus offset from the position's own z (its home z, the z of the position
+list, or wherever the focus lock holds it), from `from_um` to `to_um`
+inclusive, then back to the home z. The stimulation is never stacked: it is
+one frame at the home z, once per position, as without a stack. A channel
+table overrides it with its own `z_stack`, or turns it off with
+`z_stack = false`. Each channel's stack is taken in full before the next
+channel. With the `pfs` position mover, focus maintenance is switched off
+for the stack and on again, with a wait for lock, at the home z;
+`z_settle_seconds` in `[acquisition]` of `pyclm_config.toml` (default 0)
+waits after each focus step.
+
+```toml
+[imaging]
+exposure = 50
+z_stack = { from_um = -10, to_um = 10, step_um = 2 }   # 11 slices
+
+[channels]
+group = "Channel"
+presets = ["545", "638"]
+
+    [channels.638]
+    z_stack = false          # 638 is one frame at the home z
+```
+
+A segmentation of a stacked channel receives the whole `(z, height, width)`
+stack (`(z, height, width, channel)` with several `channels`, which must
+then share the same slices). The `cellpose` method segments it in 3D
+(`do_3D = true`, with `anisotropy` = z step over pixel size); with
+`do_3D = false` it segments each slice and joins masks that overlap by
+`stitch_threshold`. A custom method gets the stack in `segment_stack`;
+without one it segments the stack's maximum projection. `z_projection =
+"max"` in the segmentation table hands any method the maximum projection
+as one 2D image instead. Labels come back in camera coordinates: 3D labels
+are projected along z (maximum), so tracking, the pattern method and the
+stored labels are 2D. A pattern method's `context.raw(channel)` is the
+stack's maximum projection and `context.raw_stack(channel)` the stack.
+
 **`[channels]`**. `group` names the MicroManager config group that switches
 channels (default `Channel`) and `presets` lists the presets to image, in
 acquisition order. A table named after a preset (`[channels.638]`)

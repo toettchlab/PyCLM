@@ -963,6 +963,8 @@ class Manager:
                     devices=cfg.get_device_properties(),
                     save_output=ev.save,
                     binning=cfg.binning,
+                    # the stimulation is one frame at the home z, never a stack
+                    z_offsets_um=None if ev.is_stim else cfg.z_offsets_um,
                 )
                 event.overrides = dict(self.overrides.get((name, ev.channel), {}))
                 event.skippable_if_blank = ev.skippable

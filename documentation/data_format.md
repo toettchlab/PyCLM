@@ -141,6 +141,21 @@ in the tiles' order, so `dmd_index + k` is tile `k` and the `tiles`
 attribute says which row and column each is. The frames table's `x`, `y`
 are the grid's center.
 
+### Z-stacks
+
+Channels taken as z-stacks (`z_stack` in the experiment TOML) form cadence
+groups of their own, apart from unstacked channels of the same `every_t`;
+such a group's image is `(T, C, Z, Y, X)` with axes `t, c, z, y, x`, the z
+scale being the step in micrometers, and its `pyclm.z_offsets_um`
+attribute lists the offsets from the position's home z. Its labels are
+`(T, C, Y, X)`: the segmentation's labels projected along z. The
+stimulation frame is never stacked. In `pyclm.io`, `group.frame(i, channel)`
+of a stacked group is the maximum projection (so exports, movies, the
+viewer and `pyclm watch` show projections) and `group.stack(i, channel)` the
+stack. In the HDF5 layout a stacked channel's dataset is `(Z, Y, X)`, and
+its attributes `z_offsets_um`, `z_home_um` and `z_positions_um` record the
+offsets and the focus positions the microscope reported.
+
 ### The frames table
 
 `frames.parquet` (rewritten as the run proceeds, at most every 2 s, so

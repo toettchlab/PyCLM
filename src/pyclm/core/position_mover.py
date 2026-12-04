@@ -29,6 +29,16 @@ class PositionMover(ABC):
     def move_to(self, position, core) -> tuple[bool, float]:
         """Move the stage to *position* using *core*."""
 
+    # A z-stack moves the focus drive away from the position's home z and
+    # back. A mover whose hardware holds focus by itself (a focus lock) turns
+    # that off for the stack and on again once the drive is back home.
+    def stack_begin(self, core) -> None:  # noqa: B027 (optional hook)
+        """Called before the first slice of a z-stack (the stage is at the home z)."""
+
+    def stack_end(self, core, home_z: float) -> None:
+        """Called after the last slice: bring the focus drive back to ``home_z``."""
+        core.setPosition(home_z)
+
 
 class BasicPositionMover(PositionMover):
     """
@@ -95,7 +105,33 @@ class PFSPositionMover(PositionMover):
             core.setAutoFocusOffset(pfs_offset)
 
         core.setProperty(self.PFS_DEVICE, self.PFS_MAINTENANCE_PROPERTY, "On")
+        retries = self._await_lock(core, position, pfs_offset)
 
+        if retries:
+            logger.warning(
+                f"PFS locked after {retries} restart(s) of focus maintenance"
+            )
+
+        logger.info(f"move+focus took {time() - start:.3f}s")
+        return True, core.getZPosition()
+
+    def stack_begin(self, core) -> None:
+        """Focus maintenance off: the PFS would pull every slice back to the home z."""
+        core.setProperty(self.PFS_DEVICE, self.PFS_MAINTENANCE_PROPERTY, "Off")
+
+    def stack_end(self, core, home_z: float) -> None:
+        """Back to the home z, focus maintenance on, and wait for the lock."""
+        core.setPosition(home_z)
+        core.setProperty(self.PFS_DEVICE, self.PFS_MAINTENANCE_PROPERTY, "On")
+        retries = self._await_lock(core, None, None)
+        if retries:
+            logger.warning(
+                f"PFS locked after a z-stack after {retries} restart(s) of "
+                "focus maintenance"
+            )
+
+    def _await_lock(self, core, position, pfs_offset) -> int:
+        """Poll until the PFS reports lock; returns the number of restarts it took."""
         lock_start = time()
         seen: dict[str, int] = {}
         retries = 0
@@ -107,9 +143,14 @@ class PFSPositionMover(PositionMover):
             if time() - lock_start > self.PFS_TIMEOUT_S:
                 # the status strings seen say why: searching, out of range, off
                 history = ", ".join(f"{s!r} x{n}" for s, n in seen.items())
+                where = (
+                    "after a z-stack"
+                    if position is None
+                    else f"at x={position.x}, y={position.y}, z={position.z}"
+                )
                 raise TimeoutError(
                     f"PFS did not report focus lock within {self.PFS_TIMEOUT_S}s "
-                    f"at x={position.x}, y={position.y}, z={position.z} "
+                    f"{where} "
                     f"(offset {pfs_offset}, z now {core.getZPosition():.2f}); "
                     f"status seen: {history}; focus maintenance was switched "
                     f"off and on {retries} time(s)"
@@ -124,14 +165,7 @@ class PFSPositionMover(PositionMover):
                 )
                 self._restart_focus_maintenance(core)
             sleep(self.PFS_POLL_S)
-
-        if retries:
-            logger.warning(
-                f"PFS locked after {retries} restart(s) of focus maintenance"
-            )
-
-        logger.info(f"move+focus took {time() - start:.3f}s")
-        return True, core.getZPosition()
+        return retries
 
     def _restart_focus_maintenance(self, core) -> None:
         """Off then on: a repeated "On" alone does not restart a PFS that switched itself off."""
