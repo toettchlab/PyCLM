@@ -598,11 +598,27 @@ class AcquisitionConfig(Strict):
         description="how a frame is taken: snapImage, or a one-image sequence "
         "acquisition, which some cameras start faster",
     )
-    stimulation_timing: Literal["camera", "shutter"] = Field(
+    stimulation_timing: Literal["camera", "shutter", "hold"] = Field(
         "camera",
-        description="how a stimulation is timed: by a camera exposure, or, when its "
+        description="how a stimulation is timed: by a camera exposure; or, when its "
         "frame is not saved and no method reads it, by holding the current shutter "
-        "open for the exposure without the camera",
+        'open for the exposure without the camera ("shutter"); or "hold": the '
+        "stimulation light is switched on at each stimulation and stays on, "
+        "interrupted only while imaging frames are taken (stimulation frames are "
+        "not taken; one field per run)",
+    )
+    hold_shutters: list[str] = Field(
+        default_factory=list,
+        description='stimulation_timing = "hold": the MicroManager shutter devices '
+        "held open while the light is on (for example one per DMD light source); "
+        "empty: the current shutter (Core-Shutter) the stimulation's presets select",
+    )
+    hold_close_for_imaging: bool = Field(
+        True,
+        description='stimulation_timing = "hold": close the held shutters while '
+        "imaging frames are taken; false leaves them open and relies on the imaging "
+        "presets (a dichroic or turret move) to keep the stimulation light off the "
+        "sample",
     )
     reapply_camera_settings: bool = Field(
         False,

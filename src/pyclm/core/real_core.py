@@ -124,8 +124,11 @@ class RealMicroscopeCore(MicroscopeCoreInterface):
     def getShutterDevice(self) -> str:
         return self._core.getShutterDevice()
 
-    def setShutterOpen(self, state: bool) -> None:
-        self._core.setShutterOpen(bool(state))
+    def setShutterOpen(self, state: bool, label: str | None = None) -> None:
+        if label:
+            self._core.setShutterOpen(str(label), bool(state))
+        else:
+            self._core.setShutterOpen(bool(state))
 
     def waitForDevice(self, label: str) -> None:
         self._core.waitForDevice(label)

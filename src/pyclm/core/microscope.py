@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 SETTLE_MODES = ("every_frame", "after_move")
 CAPTURE_MODES = ("snap", "sequence")
-STIMULATION_TIMINGS = ("camera", "shutter")
+STIMULATION_TIMINGS = ("camera", "shutter", "hold")
 
 
 def pattern_is_blank(pattern) -> bool:
@@ -71,6 +71,8 @@ class MicroscopeProcess(BaseProcess):
         camera_capture: str = "snap",
         stimulation_timing: str = "camera",
         reapply_camera_settings: bool = False,
+        hold_shutters: list[str] | tuple[str, ...] = (),
+        hold_close_for_imaging: bool = True,
         max_consecutive_errors: int = 10,
     ):
         super().__init__(stop_event, name="microscope")
@@ -125,6 +127,23 @@ class MicroscopeProcess(BaseProcess):
         self._raw_demanded: set | None = None
         self.shutter_exposures = 0
         self._warned_no_shutter = False
+        # "hold": the stimulation light stays on between frames and goes off
+        # only for imaging (docs/held-illumination-design.md)
+        self.hold_shutters = tuple(hold_shutters or ())
+        self.hold_close_for_imaging = bool(hold_close_for_imaging)
+        # the config groups / device properties of the last stimulation: the
+        # "lit" state restored after an imaging visit
+        self._lit_config: list | None = None
+        self._lit_devices: list | None = None
+        self._held_open: list[str] = []  # shutters this process holds open
+        self._dark = False  # the light was interrupted for imaging
+        self._dark_since: float | None = None
+        self._last_target_xy: tuple[float, float] | None = None
+        self.hold_relights = 0
+        self.hold_dark_s = 0.0
+        self.hold_started: float | None = None
+        self.relight_min_wait_s = 0.5
+        self._warned_hold_save = False
         # exposure and binning are set only when the camera has other values
         self.reapply_camera_settings = reapply_camera_settings
         self.camera_sets_skipped = 0
@@ -262,6 +281,13 @@ class MicroscopeProcess(BaseProcess):
         logger.debug(f"started MicroscopeProcess on {self.core}")
         self.start = time()
 
+        try:
+            return self._process_loop(event_await_s, slm_await_s)
+        finally:
+            # whatever ends the run (close, stop, an error), no light stays on
+            self.release_hold()
+
+    def _process_loop(self, event_await_s=0, slm_await_s=None):
         event_await_start = time()
 
         while True:
@@ -272,6 +298,8 @@ class MicroscopeProcess(BaseProcess):
             try:
                 msg = self.inbox.get(timeout=self.poll_interval)
             except Empty:
+                # nothing to do now: an imaging visit is over, light back on
+                self._relight()
                 if (event_await_s != 0) and (
                     time() - event_await_start > event_await_s
                 ):
@@ -319,6 +347,7 @@ class MicroscopeProcess(BaseProcess):
 
             case "close":
                 # no more events from the manager: end the raw stream
+                self.release_hold()
                 logger.info(self.summary())
                 self.blank_slm()
                 self.end_stream()
@@ -338,6 +367,104 @@ class MicroscopeProcess(BaseProcess):
             f"{self.camera_sets_skipped} exposure/binning set(s) skipped, "
             f"{self.shutter_exposures} stimulation(s) by shutter, "
             f"{self.skipped_acquisitions} blank stimulation(s) skipped"
+            + self._hold_summary()
+        )
+
+    # ----------------------------------------------------- held illumination
+    def _holding(self) -> bool:
+        return self.stimulation_timing == "hold"
+
+    def _hold_labels(self) -> list[str]:
+        """The shutters held open: ``hold_shutters``, else the current shutter."""
+        if self.hold_shutters:
+            return list(self.hold_shutters)
+        shutter = self.core.getShutterDevice()
+        return [shutter] if shutter else []
+
+    def _set_shutters(self, labels, state: bool):
+        for label in labels:
+            self.core.setShutterOpen(state, label)
+        for label in labels:
+            self.core.waitForDevice(label)
+
+    def hold_on(self, aq_event: AcquisitionEvent):
+        """
+        A stimulation with ``stimulation_timing = "hold"``: the stimulation's
+        presets are already set and its pattern is on the DMD(s); open the
+        light and leave it open. Nothing is exposed on the camera.
+        """
+        self._lit_config = list(aq_event.config_groups or [])
+        self._lit_devices = list(aq_event.devices or [])
+        labels = self._hold_labels()
+        if not labels:
+            if not self._warned_no_shutter:
+                logger.warning(
+                    'stimulation_timing = "hold" but there is no shutter to hold '
+                    "open (no hold_shutters and no Core-Shutter)"
+                )
+                self._warned_no_shutter = True
+            return
+        if self.hold_started is None:
+            self.hold_started = time()
+        if set(labels) != set(self._held_open) or self._dark:
+            self._set_shutters(labels, True)
+            logger.info(f"{self.t(): .3f}| holding open {', '.join(labels)}")
+        self._held_open = labels
+        self._end_dark()
+
+    def _end_dark(self):
+        if self._dark_since is not None:
+            self.hold_dark_s += time() - self._dark_since
+            self._dark_since = None
+        self._dark = False
+
+    def _go_dark(self, close: bool):
+        """Interrupt the held light for imaging (or a stage move)."""
+        if not self._held_open:
+            return
+        if not self._dark:
+            self._dark = True
+            self._dark_since = time()
+        if close:
+            self._set_shutters(self._held_open, False)
+
+    def _relight(self):
+        """After an imaging visit: the stimulation presets back, the light on."""
+        if not (self._holding() and self._dark and self._lit_config is not None):
+            return
+        self.handle_config_update(self._lit_config)
+        self.handle_device_update(self._lit_devices)
+        self.core.waitForSystem()
+        self._set_shutters(self._held_open, True)
+        self.hold_relights += 1
+        self._end_dark()
+        logger.info(f"{self.t(): .3f}| held light back on")
+
+    def release_hold(self):
+        """Close every shutter this process holds open (end of run, stop, error)."""
+        if not self._held_open:
+            return
+        labels, self._held_open = self._held_open, []
+        for label in labels:
+            try:
+                self.core.setShutterOpen(False, label)
+                logger.info(f"released held shutter {label!r}")
+            except Exception as e:
+                logger.error(f"could not close held shutter {label!r}: {e!r}")
+        self._lit_config = None
+        if self._dark_since is not None:
+            self.hold_dark_s += time() - self._dark_since
+            self._dark_since = None
+        self._dark = False
+
+    def _hold_summary(self) -> str:
+        if not self._holding() or self.hold_started is None:
+            return ""
+        total = max(time() - self.hold_started, 1e-9)
+        return (
+            f"; held light interrupted for {self.hold_dark_s:.1f} s of "
+            f"{total:.1f} s ({100 * (1 - self.hold_dark_s / total):.1f}% lit), "
+            f"{self.hold_relights} relight(s)"
         )
 
     def handle_config_update(self, config_groups: list[ConfigGroup]):
@@ -469,6 +596,12 @@ class MicroscopeProcess(BaseProcess):
         # event brings the stage to its first tile
         tiles = getattr(position, "tiles", None)
         target = tiles[0] if tiles else position
+        xy = (float(getattr(target, "x", 0.0)), float(getattr(target, "y", 0.0)))
+        if self._holding() and self._held_open and xy != self._last_target_xy:
+            # the light would sweep across the sample: off until the next
+            # stimulation at the new position
+            self.release_hold()
+        self._last_target_xy = xy
         z_moved, z_new_position = self.position_mover.move_to(target, self.core)
         self._moved = True
 
@@ -606,24 +739,37 @@ class MicroscopeProcess(BaseProcess):
         event_id = aq_event.id
         logger.debug(f"{self.t(): .3f}| handling acquisition event {event_id}")
 
+        if self._holding():
+            # the light stays on while the microscope waits: wait first, then
+            # change the light path for this frame
+            self._relight_unless_due(aq_event)
+            self._wait_until(aq_event)
+            if not aq_event.needs_slm:
+                self._go_dark(close=self.hold_close_for_imaging)
+
         self.handle_config_update(aq_event.config_groups)
         self.handle_device_update(aq_event.devices)
         self.set_exposure(aq_event.exposure_time_ms)
 
         self.set_binning(aq_event.binning)
 
-        target_time = aq_event.scheduled_time
-        t_delta = target_time - time() - 0.1
-
-        if t_delta > 0:
-            logger.info(
-                f"{self.t(): .3f}| waiting {t_delta: .3f}s until next acquisition"
-            )
-            sleep(t_delta)
+        self._wait_until(aq_event)
 
         tiles = getattr(aq_event.position, "tiles", None)
         geometry = getattr(aq_event.position, "geometry", None)
-        if tiles and geometry is not None:
+        if self._holding() and aq_event.needs_slm:
+            self.hold_on(aq_event)
+            image = None
+            if aq_event.save_output:
+                # nothing is exposed: there is no frame to save
+                aq_event.save_output = False
+                if not self._warned_hold_save:
+                    logger.warning(
+                        'stimulation_timing = "hold": stimulation frames are not '
+                        "taken; set save = false in [stimulation]"
+                    )
+                    self._warned_hold_save = True
+        elif tiles and geometry is not None:
             image = self._acquire_grid(aq_event, tiles, geometry)
         else:
             self._settle()
@@ -652,6 +798,22 @@ class MicroscopeProcess(BaseProcess):
         self._emit(data_out)
         # acknowledge to the Manager: lateness and errors are tracked there
         self.manager.put(EventDoneMessage(aq_event))
+
+    def _wait_until(self, aq_event: AcquisitionEvent):
+        """Sleep until shortly before the event's scheduled time."""
+        t_delta = aq_event.scheduled_time - time() - 0.1
+        if t_delta > 0:
+            logger.info(
+                f"{self.t(): .3f}| waiting {t_delta: .3f}s until next acquisition"
+            )
+            sleep(t_delta)
+
+    def _relight_unless_due(self, aq_event: AcquisitionEvent):
+        """Relight while waiting for a later frame, unless it is due now."""
+        if aq_event.needs_slm:
+            return  # the stimulation itself turns the light on
+        if aq_event.scheduled_time - time() > self.relight_min_wait_s:
+            self._relight()
 
     def _settle(self):
         logger.debug("wait for system")
