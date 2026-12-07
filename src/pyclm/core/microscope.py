@@ -222,7 +222,12 @@ class MicroscopeProcess(BaseProcess):
         # experiments that name their own SLM ([stimulation] slm = "<label>"):
         # the device must exist; its size is what blanking needs
         self._slm_sizes = {}
-        for name, label in self.slm_devices.items():
+        pairs = [
+            (name, label)
+            for name, labels in self.slm_devices.items()
+            for label in ([labels] if isinstance(labels, str) else labels)
+        ]
+        for name, label in pairs:
             if label in self._slm_sizes or self.slm_device == "dummy":
                 continue
             if label == self.slm_device and len(set(self.slm_devices)) < len(
@@ -248,7 +253,7 @@ class MicroscopeProcess(BaseProcess):
                 ) from e
             logger.info(
                 f"SLM {label!r} ({self._slm_sizes[label]}) for experiment(s) "
-                + ", ".join(n for n, d in self.slm_devices.items() if d == label)
+                + ", ".join(n for n, d in pairs if d == label)
             )
 
         self.current_pattern = np.zeros((self.slm_h, self.slm_w))
@@ -257,8 +262,11 @@ class MicroscopeProcess(BaseProcess):
         # the DMD may still hold the image of whatever ran before
         self.blank_slm()
 
-    def _slm_for(self, experiment_name) -> str:
-        """The SLM device an experiment's pattern goes to (the core's by default)."""
+    def _slm_for(self, experiment_name) -> str | tuple[str, ...]:
+        """
+        The SLM device an experiment's pattern goes to (the core's by default);
+        a tuple of devices for an experiment that drives several DMDs.
+        """
         if self.slm_device == "dummy":
             return "dummy"
         return self.slm_devices.get(experiment_name) or self.slm_device
@@ -709,6 +717,14 @@ class MicroscopeProcess(BaseProcess):
         device = self._slm_for(up_event.experiment_name)
         if device == "dummy":
             logger.info(f"experiment {up_event.experiment_name}: dummy slm set image")
+        elif isinstance(device, tuple):
+            # an experiment on several DMDs: one image per DMD, in label order
+            for dev, image in zip(device, pattern, strict=True):
+                self.core.setSLMImage(dev, image)
+            logger.info(
+                f"experiment {up_event.experiment_name}: set slm images on "
+                + ", ".join(repr(d) for d in device)
+            )
         else:
             self.core.setSLMImage(device, first)
             logger.info(

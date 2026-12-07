@@ -398,16 +398,41 @@ def _check_slms(report: CheckReport, cfg_file: str, config, configs: dict, mm) -
             )
     used = {}
     for stem, cfg in configs.items():
-        label = cfg.stimulation.slm
-        if label is None:
+        labels = cfg.stimulation.slm
+        if labels is None:
             continue
-        used.setdefault(label, []).append(stem)
-        if config is not None and label not in tables:
-            known = ", ".join(sorted(tables)) or "none"
-            report.error(
+        labels = [labels] if isinstance(labels, str) else list(labels)
+        for label in labels:
+            used.setdefault(label, []).append(stem)
+            if config is not None and label not in tables:
+                known = ", ".join(sorted(tables)) or "none"
+                report.error(
+                    f"{stem}.toml",
+                    "[stimulation] slm",
+                    f"'{label}' has no [slm.{label}] table in {cfg_file} "
+                    f"(configured: {known})",
+                )
+        if len(labels) > 1:
+            shapes = {tables[lbl].slm_shape for lbl in labels if lbl in tables}
+            if len(shapes) > 1:
+                report.error(
+                    f"{stem}.toml",
+                    "[stimulation] slm",
+                    f"the DMDs {labels} have different shapes; an experiment on "
+                    "several DMDs needs DMDs of one shape",
+                )
+            if config is not None and config.output.format == "hdf5":
+                report.error(
+                    f"{stem}.toml",
+                    "[stimulation] slm",
+                    'several DMDs need [output] format = "ome-zarr"',
+                )
+            report.info(
                 f"{stem}.toml",
                 "[stimulation] slm",
-                f"'{label}' has no [slm.{label}] table in {cfg_file} (configured: {known})",
+                f"drives {len(labels)} DMDs at once ({', '.join(labels)}): the "
+                f"pattern method returns {len(labels)} planes, (n, H, W), in this "
+                "order",
             )
     for label, stems in sorted(used.items()):
         report.info(

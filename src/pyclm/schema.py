@@ -191,11 +191,13 @@ class Stimulation(Strict):
         True, description="record the camera frame taken during stimulation"
     )
     binning: int | None = Field(None, ge=1, description="default: the imaging binning")
-    slm: str | None = Field(
+    slm: str | list[str] | None = Field(
         None,
         description="the MicroManager SLM (DMD) device this experiment's pattern goes "
         "to, one of the [slm.<label>] tables of pyclm_config.toml; default: "
-        "MicroManager's SLM device (Core-SLM), with the top-level affine_transform",
+        "MicroManager's SLM device (Core-SLM), with the top-level affine_transform. "
+        "A list of labels drives several DMDs at once: the pattern method returns "
+        "one plane per DMD, (n, H, W), plane k going to the k-th label",
     )
     config_groups: dict[str, str] = Field(
         default_factory=dict, description="group = preset"
@@ -207,6 +209,13 @@ class Stimulation(Strict):
     @model_validator(mode="after")
     def _props(self):
         _check_device_properties(self.device_properties)
+        if isinstance(self.slm, list):
+            if not self.slm:
+                raise ValueError("slm: an empty list; name at least one SLM")
+            if len(set(self.slm)) != len(self.slm):
+                raise ValueError(f"slm: a label appears twice in {self.slm}")
+            if len(self.slm) == 1:
+                self.slm = self.slm[0]
         return self
 
 

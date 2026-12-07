@@ -9,9 +9,9 @@ from time import time
 import pytest
 from helpers import FakeImageSource
 from test_acquisition_speedups import EXP, POSITION, Sink
-from test_dry_run import yml_experiment_dir  # noqa: F401 (fixture)
 from test_acquisition_speedups import event as _event
 from test_acquisition_speedups import stim as _stim
+from test_dry_run import yml_experiment_dir
 
 from pyclm.core.datatypes import StimulationData
 from pyclm.core.events import UpdateStagePositionEvent
@@ -205,7 +205,7 @@ def test_config_accepts_hold():
         }
     )
     assert cfg.acquisition.hold_shutters == list(HELD)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="stimulation_timing"):
         PyclmConfig.model_validate(
             {
                 "config_path": "x.cfg",

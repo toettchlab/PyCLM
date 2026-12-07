@@ -196,3 +196,181 @@ def test_dry_run_records_each_experiment_with_its_own_slm(tmp_path):
     with pio.open(target / "cells.00.zarr") as exp:
         assert exp.pattern_at(exp.current_t).shape == tuple(default_shape)
         assert not np.allclose(exp.affine_transform, SECOND_AFFINE)
+
+
+# ------------------------------------------------ one experiment, several DMDs
+TWO = {
+    "dmd_a": ((500, 400), np.array(SECOND_AFFINE, np.float32)),
+    "dmd_b": ((500, 400), np.array([[0.25, 0.0, 30.0], [0.0, 0.25, 40.0]], np.float32)),
+}
+
+
+def test_stimulation_takes_a_list_of_slms():
+    assert Stimulation(exposure=10, slm=["a", "b"]).slm == ["a", "b"]
+    assert Stimulation(exposure=10, slm=["a"]).slm == "a"  # one is just a label
+    with pytest.raises(ValidationError):
+        Stimulation(exposure=10, slm=[])
+    with pytest.raises(ValidationError):
+        Stimulation(exposure=10, slm=["a", "a"])
+
+
+def multi_buffer():
+    slm = SLMBuffer(AllQueues())
+    slm.initialize(
+        (1140, 912),
+        np.array(AFFINE, np.float32),
+        ["both"],
+        calibrations={"both": TWO["dmd_a"]},
+        multi_slm={"both": [(k, *TWO[k]) for k in ("dmd_a", "dmd_b")]},
+    )
+    return slm
+
+
+def test_slm_buffer_sends_each_plane_through_its_own_dmd():
+    from pyclm.core.datatypes import CameraPattern
+
+    slm = multi_buffer()
+    # blank placeholders: one per DMD
+    _, images, _, ids, _ = slm.slm_patterns["both"]
+    assert [i.shape for i in images] == [(500, 400), (500, 400)]
+    assert ids == ["0:dmd_a", "0:dmd_b"]
+
+    inner = np.zeros((60, 80), np.float32)
+    inner[:10, :10] = 1
+    outer = np.zeros((60, 80), np.float32)
+    outer[40:, 60:] = 0.5
+    data = CameraPattern("both", np.stack([inner, outer]), binning=1, t_index=0)
+    slm.handle_data(data)
+    pid, (a, b), camera, ids, _ = slm.slm_patterns["both"]
+    assert ids == [f"{pid}:dmd_a", f"{pid}:dmd_b"]
+    assert camera.shape == (2, 60, 80)
+    ys, xs = np.nonzero(a)
+    assert (xs.min(), ys.min()) == (10, 20)  # dmd_a's offset
+    assert a.max() == 255
+    ys, xs = np.nonzero(b)
+    assert (xs.min(), ys.min()) == (30 + 15, 40 + 10)  # dmd_b's offset, outer plane
+    assert b.max() == 128
+
+
+def test_a_2d_pattern_goes_to_every_dmd(caplog):
+    from pyclm.core.datatypes import CameraPattern
+
+    slm = multi_buffer()
+    slm.handle_data(
+        CameraPattern("both", np.ones((60, 80), np.float32), binning=1, t_index=0)
+    )
+    _, (a, b), _, _, _ = slm.slm_patterns["both"]
+    assert a.any()
+    assert b.any()
+    assert "returned one 2D pattern" in caplog.text
+
+
+def test_microscope_puts_each_image_on_its_dmd():
+    aq, microscope, core = make_microscope(
+        {"both.00": ("dmd_a", "dmd_b")}, {k: v[0] for k, v in TWO.items()}
+    )
+    update = UpdatePatternEvent("both.00")
+    images = [np.full((500, 400), v, np.uint8) for v in (1, 2)]
+    aq.slm_to_microscope.put(EventSLMPattern(update.id, images, str(uuid4())))
+    microscope.handle_update_pattern_event(update, slm_await_s=1.0)
+    assert core._slm_images["dmd_a"].max() == 1
+    assert core._slm_images["dmd_b"].max() == 2
+    microscope.blank_slm()
+    assert core._slm_images["dmd_a"].max() == 0
+    assert core._slm_images["dmd_b"].max() == 0
+
+
+TWO_TOML = "".join(
+    f"\n[slm.{k}]\naffine_transform = {v[1].tolist()}\n"
+    f"slm_shape_h = {v[0][0]}\nslm_shape_w = {v[0][1]}\n"
+    for k, v in TWO.items()
+)
+
+DONUT_METHOD = '''
+import numpy as np
+
+from pyclm.core.patterns.pattern import PatternMethod
+
+
+class TwoPlaneDonut(PatternMethod):
+    """A disk on the first DMD and a ring around it on the second."""
+
+    name = "two_plane_donut"
+
+    def __init__(self, radius_um=40.0, **kwargs):
+        super().__init__(**kwargs)
+        self.radius_um = radius_um
+
+    def generate(self, context):
+        xx, yy = self.get_um_meshgrid()
+        cx, cy = self.center_um()
+        r = np.hypot(xx - cx, yy - cy)
+        disk = r < self.radius_um
+        ring = (r > self.radius_um * 1.5) & (r < self.radius_um * 3)
+        return np.stack([disk, ring]).astype(np.float16)
+'''
+
+
+def two_dmd_demo(tmp_path):
+    target = demo(tmp_path, slm_table=TWO_TOML, label="second")
+    text = (target / "bar.toml").read_text()
+    text = text.replace('slm = "second"', 'slm = ["dmd_a", "dmd_b"]')
+    i = text.index("[pattern]")
+    text = text[:i] + '[pattern]\nmethod = "two_plane_donut"\nradius_um = 40\n'
+    (target / "bar.toml").write_text(text)
+    (target / "donut_methods.py").write_text(DONUT_METHOD)
+    config = target / "pyclm_config.toml"
+    config.write_text(
+        config.read_text().replace(
+            'methods = ["demo_methods.py"]',
+            'methods = ["demo_methods.py", "donut_methods.py"]',
+        )
+    )
+    return target
+
+
+def test_check_accepts_an_experiment_on_two_dmds(tmp_path):
+    target = two_dmd_demo(tmp_path)
+    report = check_directory(target)
+    assert report.ok, report.text()
+    assert "drives 2 DMDs at once (dmd_a, dmd_b)" in report.text()
+
+
+def test_dry_run_with_one_experiment_on_two_dmds(tmp_path):
+    import pyclm.io as pio
+    from pyclm import run_pyclm
+
+    target = two_dmd_demo(tmp_path)
+    (target / "schedule.toml").write_text(
+        "[timing]\nsteps = 3\ninterval_seconds = 0.5\nsetup_time_seconds = 0.0\n"
+        "time_between_positions = 0.05\n"
+    )
+    run_pyclm(target, dry=True)
+    with pio.open(target / "bar.00.zarr") as exp:
+        ids = exp.pattern_ids
+        assert any(i.endswith(":dmd_a") for i in ids)
+        assert any(i.endswith(":dmd_b") for i in ids)
+        attrs = exp._root.attrs["pyclm"]
+        assert [s["label"] for s in attrs["slms"]] == ["dmd_a", "dmd_b"]
+        first = exp.pattern_at(exp.current_t)  # the first DMD's image
+        assert first.shape == (500, 400)
+        assert (first > 0).any()
+        camera = exp.camera_pattern_at(exp.current_t)
+        assert camera.shape[0] == 2  # one camera-space plane per DMD
+        assert camera[0].any()
+        assert camera[1].any()
+        assert not (camera[0] & camera[1]).any()  # disk and ring do not overlap
+
+
+def test_hdf5_output_refuses_two_dmds(tmp_path):
+    from pyclm import run_pyclm
+
+    target = two_dmd_demo(tmp_path)
+    config = target / "pyclm_config.toml"
+    config.write_text(
+        config.read_text().replace('format = "ome-zarr"', 'format = "hdf5"')
+    )
+    report = check_directory(target)
+    assert any("ome-zarr" in str(e) for e in report.errors)
+    with pytest.raises(Exception, match="ome-zarr"):
+        run_pyclm(target, dry=True, force=True)
