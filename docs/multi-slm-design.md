@@ -49,7 +49,9 @@ DMD") and `documentation/experiment_tomls.md` (`slm`).
 
 ## 3. Decisions
 
-1. **One experiment drives one DMD.** The plan has one stimulation channel
+1. **One experiment drives one DMD.** (Lifted 2026-12-07: `slm` may be a
+   list, one pattern plane per DMD, through the same stimulation event;
+   see docs/held-illumination-design.md.) The plan has one stimulation channel
    per experiment, and the DMD belongs to that stimulation
    (`Stimulation.slm`, `src/pyclm/schema.py`). Stimulating one experiment
    through two DMDs at once would need two `[stimulation]` tables and is a

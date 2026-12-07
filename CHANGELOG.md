@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Light held on between frames.** `[acquisition] stimulation_timing =
+  "hold"` switches the stimulation light on at each stimulation and leaves
+  it on, interrupted only while imaging frames are taken (`hold_shutters`,
+  `hold_close_for_imaging`). For tools that need constant light. See
+  "Light held on between frames" in First-time setup.
+- **One experiment on several DMDs.** `slm = ["<label>", "<label>"]` in
+  `[stimulation]`: the pattern method returns one plane per DMD, each sent
+  through its own DMD's affine; `pyclm check`, `pyclm preview` and the
+  OME-Zarr store handle the planes.
+
 ## 1.2.0 — 2026-11-29 (detached runs, watch, run record)
 
 - **Removed:** the `gui` console command (use `pyclm gui`); the lab's own

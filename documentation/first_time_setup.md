@@ -112,8 +112,11 @@ camera_capture = "snap"        # or "sequence": a one-image sequence acquisition
                                # instead of snapImage (faster on some cameras)
 stimulation_timing = "camera"  # or "shutter": a stimulation whose frame is not saved
                                # ([stimulation] save = false) and that no method reads
-                               # is the shutter held open for the exposure, no camera
+                               # is the shutter held open for the exposure, no camera;
+                               # or "hold": see "Light held on between frames" below
 reapply_camera_settings = false  # true: set exposure and binning before every frame
+# hold_shutters = ["XCite_L", "XCite_R"]  # "hold" only: the shutters kept open
+# hold_close_for_imaging = true           # "hold" only: close them for imaging frames
 
 # Optional. How data is stored and exported.
 [output]
@@ -154,6 +157,33 @@ results stay comparable. The shutter is
 Micro-Manager's current shutter (`Core-Shutter`), the one the stimulation's
 config groups select.
 
+### Light held on between frames
+
+Some optogenetic tools need light all the time, not a pulse per
+timepoint. With `stimulation_timing = "hold"` a stimulation does not
+expose anything: it sets the stimulation's presets, its pattern is already
+on the DMD, and the light is switched on and left on. Before each imaging
+frame the held shutters close (`hold_close_for_imaging = false` leaves them
+open and relies on the imaging presets, a dichroic or turret move, to keep
+the stimulation light off the sample) and the imaging presets are set. Once
+the imaging visit is over, which is when nothing else is queued or the next
+frame is not due for half a second, the last stimulation's presets come
+back and the shutters open again. A new pattern at the next stimulation
+replaces the DMD image without switching the light off.
+
+- `hold_shutters` names the shutter devices to keep open, for example the
+  light source of each DMD. Empty: the current shutter (`Core-Shutter`) the
+  stimulation's presets select.
+- No stimulation frame is taken: set `save = false` in `[stimulation]`
+  (`pyclm check` says so), and a method cannot read the stimulation frame.
+- The light is on only while the stage is on the field. A stage move to
+  another position closes the held shutters until the next stimulation
+  there, so for constant light run one position per run. `pyclm check`
+  warns when a held-light run has more than one position.
+- The end of the run, a stop and an error all close the held shutters and
+  blank the DMDs. The run's summary line in `log.log` reports how long the
+  light was interrupted and the lit fraction of the run.
+
 If your microscope has no SLM, set the shape to the physical DMD resolution anyway — PyCLM will skip hardware calls when no SLM device is detected.
 
 ### More than one DMD
@@ -173,7 +203,24 @@ exposure = 100
     Channel = "DMD2_405"   # the preset that routes that DMD's light source to the sample
 ```
 
-One experiment drives one DMD; two experiments of one run can drive two.
+One experiment usually drives one DMD, and two experiments of one run can
+drive two. An experiment can also drive several DMDs at once, for example
+two wavelengths patterned on one field:
+
+```toml
+[stimulation]
+slm = ["DMD_650", "DMD_750"]   # one [slm.<label>] table each
+```
+
+Its pattern method then returns one plane per DMD, an `(n, H, W)` array in
+camera coordinates with plane k going to the k-th label, and each plane goes
+through its own DMD's affine. A 2D pattern goes to every DMD. The DMDs must
+have one shape, the output must be OME-Zarr, and grid positions are not
+supported. The store records each DMD's label, shape and affine as `slms`
+in its attributes; each pattern's DMD images are stored one after the other,
+with ids `<pattern id>:<label>`, and the camera-space pattern keeps its
+planes. A table for MicroManager's default SLM is accepted when every
+experiment names its SLM (otherwise PyCLM refuses to start, as below).
 The stimulation's config groups do everything else the second light path
 needs (its light source as `Core-Shutter`, mirrors, filters), as for a single
 DMD. All DMDs in use are blanked when a run starts and ends, and each
