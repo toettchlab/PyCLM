@@ -677,7 +677,9 @@ def test_dry_run_stimulation_last(yml_experiment_dir):
     )
     for toml in yml_experiment_dir.glob("bar*.toml"):
         toml.write_text(
-            toml.read_text().replace("[stimulation]\n", '[stimulation]\norder = "last"\n', 1)
+            toml.read_text().replace(
+                "[stimulation]\n", '[stimulation]\norder = "last"\n', 1
+            )
         )
     run_pyclm(yml_experiment_dir, dry=True)
 
@@ -690,7 +692,7 @@ def test_dry_run_stimulation_last(yml_experiment_dir):
             for r in rows:
                 by_t.setdefault(r["t"], []).append(r)
             checked = 0
-            for t, rs in by_t.items():
+            for rs in by_t.values():
                 stim = [r for r in rs if r["kind"] == "stim_event"]
                 imaging = [r for r in rs if r["kind"] != "stim_event"]
                 if stim and imaging:

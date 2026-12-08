@@ -78,7 +78,10 @@ class PreviewResult:
             f"{info.get('lit_fraction', 0) * 100:.1f} % of the field lit, "
             f"generated in {info.get('generate_s', 0):.2f} s"
         )
-        if info.get("dmd_reach_fraction") is not None and info["dmd_reach_fraction"] < 1:
+        if (
+            info.get("dmd_reach_fraction") is not None
+            and info["dmd_reach_fraction"] < 1
+        ):
             lines.append(
                 f"  the DMD reaches {info['dmd_reach_fraction'] * 100:.0f} % of the "
                 f"field: {info['reachable_lit_fraction'] * 100:.1f} % is actually lit "
@@ -546,7 +549,9 @@ def preview(
         from .io.export import dmd_reach, reach_outline
 
         own = config.slm_calibrations().get(getattr(exp, "slm", None))
-        slm_shape, affine = own if own is not None else (config.slm_shape, config.affine)
+        slm_shape, affine = (
+            own if own is not None else (config.slm_shape, config.affine)
+        )
         roi = config.camera_roi
         reach = dmd_reach(
             affine,
@@ -562,6 +567,7 @@ def preview(
             return p
         p = np.where(reach, p, 0)
         return np.maximum(p, 0.5 * edge)
+
     path = out_dir / "pattern_camera.tif"
     tifffile.imwrite(
         path,

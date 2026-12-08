@@ -59,11 +59,18 @@ def test_dot_keeps_the_working_folder(tmp_path, monkeypatch):
 
 
 def test_device_working_dir_is_relative_to_the_config_file(tmp_path):
-    base = dict(config_path="a.cfg", affine_transform=[[1, 0, 0], [0, 1, 0]],
-                slm_shape_h=8, slm_shape_w=8)
+    base = dict(
+        config_path="a.cfg",
+        affine_transform=[[1, 0, 0], [0, 1, 0]],
+        slm_shape_h=8,
+        slm_shape_w=8,
+    )
     cfg_file = tmp_path / "pyclm_config.toml"
     assert _device_working_dir(PyclmConfig(**base), cfg_file) is None
-    assert _device_working_dir(PyclmConfig(**base, device_working_dir="."), cfg_file) == "."
+    assert (
+        _device_working_dir(PyclmConfig(**base, device_working_dir="."), cfg_file)
+        == "."
+    )
     got = _device_working_dir(PyclmConfig(**base, device_working_dir="sdk"), cfg_file)
     assert Path(got) == tmp_path / "sdk"
     assert os.path.isabs(got)

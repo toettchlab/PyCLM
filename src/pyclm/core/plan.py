@@ -517,12 +517,14 @@ class AcquisitionPlan:
             if make_pattern:
                 out.append(PlannedEvent("request_pattern", t, name, base_index, offset))
 
-            def handshake(channel, _name=name, _offset=offset, _skip=skippable):
+            def handshake(
+                channel, _name=name, _offset=offset, _skip=skippable, _base=base_index
+            ):
                 return PlannedEvent(
                     "update_pattern",
                     t,
                     _name,
-                    {**base_index, "c": channel},
+                    {**_base, "c": channel},
                     _offset,
                     channel,
                     True,

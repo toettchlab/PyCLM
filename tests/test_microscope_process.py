@@ -170,7 +170,9 @@ def test_slm_reply_that_arrives_early_is_kept_for_its_event():
 def test_slm_handshake_timeout_keeps_own_pattern(caplog):
     aq, microscope, _ = make_microscope()
     first = UpdatePatternEvent("exp.00")
-    aq.slm_to_microscope.put(EventSLMPattern(first.id, np.ones((8, 8), np.uint8), "own"))
+    aq.slm_to_microscope.put(
+        EventSLMPattern(first.id, np.ones((8, 8), np.uint8), "own")
+    )
     microscope.handle_update_pattern_event(first, slm_await_s=1.0)
     update = UpdatePatternEvent("exp.00")
 

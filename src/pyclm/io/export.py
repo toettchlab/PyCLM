@@ -115,9 +115,15 @@ def pattern_overlay(exp, group, shape: tuple[int, int], t: int) -> np.ndarray | 
         slm_shape = getattr(exp, "slm_shape", None)
         grid = getattr(exp, "grid", None)
         if exp.affine_transform is not None and slm_shape is not None and not grid:
-            cam[~dmd_reach(
-                exp.affine_transform, slm_shape, shape, group.binning, _roi_offset(exp)
-            )] = 0
+            cam[
+                ~dmd_reach(
+                    exp.affine_transform,
+                    slm_shape,
+                    shape,
+                    group.binning,
+                    _roi_offset(exp),
+                )
+            ] = 0
         return cam
     if exp.affine_transform is None:
         return None

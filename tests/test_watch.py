@@ -233,7 +233,9 @@ def test_detached_dry_run_end_to_end(tmp_path):
 
 def _fake_started(tmp_path):
     log = tmp_path / "detached.log"
-    log.write_text("Traceback ...\nOSError: Error in device \"DMD\": Unable to communicate (35)\n")
+    log.write_text(
+        'Traceback ...\nOSError: Error in device "DMD": Unable to communicate (35)\n'
+    )
     return detach.DetachedRun(4242, ["x"], log, tmp_path / "detached.json", None)
 
 
