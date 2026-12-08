@@ -33,6 +33,11 @@ CAPTURE_MODES = ("snap", "sequence")
 STIMULATION_TIMINGS = ("camera", "shutter")
 
 
+def _owner_key(device):
+    """A hashable key for the SLM device(s) an experiment's pattern goes to."""
+    return tuple(device) if isinstance(device, list) else device
+
+
 def pattern_is_blank(pattern) -> bool:
     """True when nothing in the DMD image (or any tile of a list of them) is lit."""
     if pattern is None:
@@ -151,6 +156,10 @@ class MicroscopeProcess(BaseProcess):
 
         self.current_pattern = None
         self.current_pattern_id = None
+        # {SLM device: experiment whose pattern it shows}: a late pattern
+        # never leaves another experiment's light on the DMD
+        self._pattern_owner: dict = {}
+        self.late_blanks = 0
         self.current_camera_pattern = None
         self.current_dmd_ids = None
         self.current_pattern_t = None
@@ -338,6 +347,11 @@ class MicroscopeProcess(BaseProcess):
             f"{self.camera_sets_skipped} exposure/binning set(s) skipped, "
             f"{self.shutter_exposures} stimulation(s) by shutter, "
             f"{self.skipped_acquisitions} blank stimulation(s) skipped"
+            + (
+                f"; {self.late_blanks} late pattern(s) replaced by a blank one"
+                if self.late_blanks
+                else ""
+            )
         )
 
     def handle_config_update(self, config_groups: list[ConfigGroup]):
@@ -527,6 +541,38 @@ class MicroscopeProcess(BaseProcess):
 
             return pattern_data
 
+    def _late_pattern(self, up_event: UpdatePatternEvent, slm_await_s: float):
+        """
+        No pattern arrived in time for ``up_event``. The pattern on the DMD is
+        kept only if it was made for the same experiment; another
+        experiment's pattern is replaced by a blank one, so its light never
+        falls on these cells. Returns None to keep the current pattern, or a
+        blank reply to apply.
+        """
+        name = up_event.experiment_name
+        device = self._slm_for(name)
+        owner = self._pattern_owner.get(_owner_key(device))
+        if owner == name:
+            logger.warning(
+                f"experiment {name}: SLM buffer did not answer within "
+                f"{slm_await_s}s; keeping its current pattern "
+                f"(id {self.current_pattern_id})"
+            )
+            return None
+        self.late_blanks += 1
+        logger.warning(
+            f"experiment {name}: SLM buffer did not answer within {slm_await_s}s; "
+            + (
+                f"the pattern on the DMD belongs to {owner}, "
+                if owner is not None
+                else "no pattern of this experiment is on the DMD, "
+            )
+            + "showing a blank pattern"
+        )
+        sizes = {self.slm_device: (self.slm_h, self.slm_w), **self._slm_sizes}
+        h, w = sizes.get(device, (self.slm_h, self.slm_w))
+        return EventSLMPattern(up_event.id, np.zeros((h, w), dtype=np.uint8), 0)
+
     def handle_update_pattern_event(
         self, up_event: UpdatePatternEvent, slm_await_s: float | None = None
     ):
@@ -551,12 +597,9 @@ class MicroscopeProcess(BaseProcess):
         pattern_data = self._await_slm_pattern(event_id, slm_await_s)
 
         if pattern_data is None:
-            logger.warning(
-                f"experiment {up_event.experiment_name}: SLM buffer did not answer "
-                f"within {slm_await_s}s; keeping the current pattern "
-                f"(id {self.current_pattern_id})"
-            )
-            return 0
+            pattern_data = self._late_pattern(up_event, slm_await_s)
+            if pattern_data is None:
+                return 0
 
         pattern = pattern_data.pattern
 
@@ -585,6 +628,7 @@ class MicroscopeProcess(BaseProcess):
 
         self.current_pattern = pattern
         self.current_pattern_id = pattern_data.pattern_unique_id
+        self._pattern_owner[_owner_key(device)] = up_event.experiment_name
         self.current_camera_pattern = pattern_data.camera_pattern
         self.current_dmd_ids = pattern_data.dmd_ids
         self.current_pattern_t = getattr(pattern_data, "pattern_t", None)

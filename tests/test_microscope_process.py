@@ -167,9 +167,11 @@ def test_slm_reply_that_arrives_early_is_kept_for_its_event():
     assert microscope.current_pattern_id == "b"
 
 
-def test_slm_handshake_timeout_keeps_current_pattern(caplog):
-    _aq, microscope, _ = make_microscope()
-    microscope.current_pattern_id = "previous"
+def test_slm_handshake_timeout_keeps_own_pattern(caplog):
+    aq, microscope, _ = make_microscope()
+    first = UpdatePatternEvent("exp.00")
+    aq.slm_to_microscope.put(EventSLMPattern(first.id, np.ones((8, 8), np.uint8), "own"))
+    microscope.handle_update_pattern_event(first, slm_await_s=1.0)
     update = UpdatePatternEvent("exp.00")
 
     with caplog.at_level(logging.WARNING):
@@ -177,9 +179,38 @@ def test_slm_handshake_timeout_keeps_current_pattern(caplog):
         microscope.handle_update_pattern_event(update, slm_await_s=0.05)
         elapsed = perf_counter() - start
 
-    assert microscope.current_pattern_id == "previous"
+    assert microscope.current_pattern_id == "own"
     assert 0.04 <= elapsed < 1.0
-    assert "keeping the current pattern" in caplog.text
+    assert "keeping its current pattern" in caplog.text
+
+
+def test_late_pattern_never_shows_another_experiments_light(caplog):
+    """A late pattern for one experiment must not leave the previous
+    experiment's pattern on the DMD (Hughes lab report, 2026-12-08)."""
+    aq, microscope, core = make_microscope()
+    lit = UpdatePatternEvent("bar.00")
+    aq.slm_to_microscope.put(EventSLMPattern(lit.id, np.ones((8, 8), np.uint8), "bar"))
+    microscope.handle_update_pattern_event(lit, slm_await_s=1.0)
+    assert core._slm_image.max() == 1
+
+    late = UpdatePatternEvent("cells.00")
+    with caplog.at_level(logging.WARNING):
+        microscope.handle_update_pattern_event(late, slm_await_s=0.05)
+
+    assert core._slm_image.max() == 0
+    assert microscope.current_pattern_id == 0
+    assert microscope.late_blanks == 1
+    assert "belongs to bar.00" in caplog.text
+    assert "late pattern(s) replaced" in microscope.summary()
+
+
+def test_late_first_pattern_is_blank():
+    _aq, microscope, core = make_microscope()
+    microscope.handle_update_pattern_event(
+        UpdatePatternEvent("exp.00"), slm_await_s=0.05
+    )
+    assert core._slm_image is not None
+    assert core._slm_image.max() == 0
 
 
 def test_position_update_reports_z_correction():
