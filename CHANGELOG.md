@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+Fixes and changes from the first PyCLM setup outside the Toettcher lab
+(Hughes lab, 2026-12-04).
+
+- **Fixed: a late pattern could show another experiment's light.** When the
+  SLM buffer did not answer within 5 s, the microscope kept whatever pattern
+  was on the DMD, even one made for another experiment, so an unlit position
+  could be lit with its neighbor's pattern. The current pattern is now kept
+  only if it belongs to the same experiment; otherwise a blank one is shown,
+  logged, and counted in the end-of-run summary.
+- **Devices load with the Micro-Manager folder as the working folder.** Vendor
+  adapters that load an SDK from the working folder (the Mightex Polygon)
+  failed in `pyclm run --detached`, which runs in the experiment directory.
+  New `pyclm_config.toml` key `device_working_dir` (default: the Micro-Manager
+  folder; `"."` keeps the old behavior).
+- **`[stimulation] order = "last"`** images each timepoint before its light;
+  the DMD handshake then comes just before the stimulation frame. The default
+  `"first"` is unchanged.
+- **Pattern overlays show only what the DMD reaches.** The viewer, movie,
+  ImageJ export and `pyclm preview` overlays mask the camera-space pattern
+  to the DMD's reach (`pyclm.io.export.dmd_reach`); preview outlines the
+  edge and reports the reachable lit fraction. Stored data are unchanged.
+- **Device properties of devices whose labels contain a dash** are written
+  `"Device::Property"` (`"Dev1-AO0::Voltage" = 0.3`).
+- **`pyclm run --detached` reports a crash at start-up.** It waits up to
+  `--wait-s` (default 60 s) for the run's first `status.json`, and prints
+  the end of `detached.log` and exits 1 if the run stopped first.
+- **Skills:** camera-to-stage orientation in bring-up, a spot-grid fallback
+  for the DMD calibration, writing a new `.cfg` when asked, a scout recipe
+  in `pyclm-run`, plate-map and focus questions once per session, and
+  closing the first day through its last run.
+
 ## 1.2.0 — 2026-11-29 (detached runs, watch, run record)
 
 - **Removed:** the `gui` console command (use `pyclm gui`); the lab's own

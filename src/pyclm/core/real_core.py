@@ -80,11 +80,13 @@ class RealMicroscopeCore(MicroscopeCoreInterface):
         is the MicroManager folder when the GUI loads them but the experiment
         directory in a detached run.
         """
-        if self.device_working_dir == ".":
+        chosen = getattr(self, "device_working_dir", None)
+        if chosen == ".":
             return None
-        if self.device_working_dir is not None:
-            return Path(self.device_working_dir)
-        for p in self._core.getDeviceAdapterSearchPaths() or ():
+        if chosen is not None:
+            return Path(chosen)
+        search = getattr(self._core, "getDeviceAdapterSearchPaths", None)
+        for p in (search() if search else None) or ():
             if Path(p).is_dir():
                 return Path(p)
         return None
