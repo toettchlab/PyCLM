@@ -1,7 +1,7 @@
 import logging
 from queue import Empty
 from threading import Event
-from time import sleep, time
+from time import perf_counter, sleep, time
 from typing import ClassVar
 
 import numpy as np
@@ -413,7 +413,7 @@ class MicroscopeProcess(BaseProcess):
                 self._warned_no_shutter = True
             return
         if self.hold_started is None:
-            self.hold_started = time()
+            self.hold_started = perf_counter()
         if set(labels) != set(self._held_open) or self._dark:
             self._set_shutters(labels, True)
             logger.info(f"{self.t(): .3f}| holding open {', '.join(labels)}")
@@ -422,7 +422,7 @@ class MicroscopeProcess(BaseProcess):
 
     def _end_dark(self):
         if self._dark_since is not None:
-            self.hold_dark_s += time() - self._dark_since
+            self.hold_dark_s += perf_counter() - self._dark_since
             self._dark_since = None
         self._dark = False
 
@@ -432,7 +432,7 @@ class MicroscopeProcess(BaseProcess):
             return
         if not self._dark:
             self._dark = True
-            self._dark_since = time()
+            self._dark_since = perf_counter()
         if close:
             self._set_shutters(self._held_open, False)
 
@@ -461,14 +461,14 @@ class MicroscopeProcess(BaseProcess):
                 logger.error(f"could not close held shutter {label!r}: {e!r}")
         self._lit_config = None
         if self._dark_since is not None:
-            self.hold_dark_s += time() - self._dark_since
+            self.hold_dark_s += perf_counter() - self._dark_since
             self._dark_since = None
         self._dark = False
 
     def _hold_summary(self) -> str:
         if not self._holding() or self.hold_started is None:
             return ""
-        total = max(time() - self.hold_started, 1e-9)
+        total = max(perf_counter() - self.hold_started, 1e-9)
         return (
             f"; held light interrupted for {self.hold_dark_s:.1f} s of "
             f"{total:.1f} s ({100 * (1 - self.hold_dark_s / total):.1f}% lit), "

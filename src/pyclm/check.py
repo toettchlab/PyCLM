@@ -925,6 +925,20 @@ def check_directory(
                 f'stimulation_timing = "shutter", but {why}: its stimulations '
                 "are timed by the camera",
             )
+        stim_preset = cfg.stimulation.config_groups.get(cfg.channels.group)
+        if (
+            cfg.stimulation.exposure > 0
+            and stim_preset is not None
+            and stim_preset in cfg.channels.presets
+        ):
+            report.error(
+                file,
+                "[channels]",
+                f"imaging preset '{stim_preset}' is also the stimulation's "
+                f"{cfg.channels.group} preset: the plan tells channels apart by preset, "
+                "so these frames would merge into the stimulation; image under a "
+                "preset of another name (a copy of it in the .cfg)",
+            )
         if (
             config is not None
             and config.acquisition.stimulation_timing == "hold"

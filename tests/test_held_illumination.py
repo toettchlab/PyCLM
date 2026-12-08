@@ -247,3 +247,16 @@ def test_dry_run_with_held_light(yml_experiment_dir, caplog):
             rows = exp.frames.to_pylist()
             assert any(r["kind"] == "stim_event" for r in rows)
             assert any(r["kind"] == "frame" and r["channel"] == "545" for r in rows)
+
+
+def test_check_refuses_imaging_under_the_stimulation_preset(tmp_path):
+    """The plan tells channels apart by preset: such frames merge into the stimulation."""
+    from pyclm import cli
+    from pyclm.check import check_directory
+
+    target = tmp_path / "demo"
+    assert cli.main(["new", str(target), "--demo"]) == 0
+    toml = target / "bar.toml"
+    toml.write_text(toml.read_text().replace('presets = ["545"]', 'presets = ["DMD"]'))
+    report = check_directory(target)
+    assert any("merge into the stimulation" in str(e) for e in report.errors)
