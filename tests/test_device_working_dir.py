@@ -34,14 +34,17 @@ def make_core(device_working_dir, search):
 
 def test_devices_load_from_the_micromanager_folder(tmp_path, monkeypatch):
     mm = tmp_path / "Micro-Manager"
-    run = tmp_path / "run"
     mm.mkdir()
+    (mm / "mmgr_dal_MightexPolygon.dll").write_text("")
+    other = tmp_path / "pymmcore"
+    other.mkdir()
+    run = tmp_path / "run"
     run.mkdir()
     (run / "scope.cfg").write_text("")
     monkeypatch.chdir(run)
     monkeypatch.setattr(real_core, "versions_hint", lambda: "")
 
-    core = make_core(None, [str(tmp_path / "missing"), str(mm)])
+    core = make_core(None, [str(tmp_path / "missing"), str(other), str(mm)])
     core.loadSystemConfiguration("scope.cfg")
 
     assert core._core.cwd_at_load.resolve() == mm.resolve()

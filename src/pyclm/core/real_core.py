@@ -86,10 +86,13 @@ class RealMicroscopeCore(MicroscopeCoreInterface):
         if chosen is not None:
             return Path(chosen)
         search = getattr(self._core, "getDeviceAdapterSearchPaths", None)
-        for p in (search() if search else None) or ():
-            if Path(p).is_dir():
-                return Path(p)
-        return None
+        folders = [Path(p) for p in (search() if search else None) or ()]
+        folders = [p for p in folders if p.is_dir()]
+        # the folder that holds the device adapters (mmgr_dal_*) first
+        for p in folders:
+            if any(p.glob("mmgr_dal_*")):
+                return p
+        return folders[0] if folders else None
 
     def getSLMDevice(self) -> str:
         return self._core.getSLMDevice()
