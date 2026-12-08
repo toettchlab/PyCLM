@@ -262,3 +262,49 @@ def test_plan_rejects_mismatched_schedule():
 
     with pytest.raises(ValueError, match="do not match"):
         AcquisitionPlan(plan.sequence, other)
+
+
+def test_stimulation_last_images_before_the_light(tmp_path):
+    """[stimulation] order = "last": each timepoint's images come before its
+    stimulation frame, and the DMD handshake sits just before that frame."""
+    a = make_experiment("a.00")
+    a.stimulation_order = "last"
+    schedule = make_schedule([a], steps=2, interval=10.0, between=0.5)
+    plan = make_plan(schedule, raw_requirement(a))
+
+    assert plan.channels("a.00") == ["545", "DMD"]
+    events = plan.events_at(1)
+    assert [(e.kind, e.channel) for e in events] == [
+        ("request_pattern", None),
+        ("position", None),
+        ("acquire", "545"),
+        ("update_pattern", "DMD"),
+        ("acquire", "DMD"),
+    ]
+    assert events[-1].is_stim
+
+    # the order survives the plan file
+    path = plan.to_yaml(tmp_path / PLAN_FILENAME)
+    loaded = AcquisitionPlan.from_yaml(path, schedule, raw_requirement(a))
+    assert loaded.events_at(1) == events
+
+
+def test_stimulation_order_from_toml():
+    from pyclm.schema import ExperimentConfig
+
+    cfg = ExperimentConfig.model_validate(
+        {
+            "channels": {"presets": ["545"], "545": {"exposure": 10}},
+            "stimulation": {"exposure": 100, "order": "last"},
+            "pattern": {"method": "full_on"},
+        }
+    )
+    assert cfg.to_experiment("e.00").stimulation_order == "last"
+    with pytest.raises(ValueError, match="order"):
+        ExperimentConfig.model_validate(
+            {
+                "channels": {"presets": ["545"], "545": {"exposure": 10}},
+                "stimulation": {"exposure": 100, "order": "middle"},
+                "pattern": {"method": "full_on"},
+            }
+        )

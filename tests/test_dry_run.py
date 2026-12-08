@@ -666,3 +666,36 @@ def test_dry_run_ignores_exported_hyperstacks(tif_name_experiment_dir):
     assert all(not is_export_tif(p) for p in dry_run_tifs(d))
     schedule, _source = dry_schedule_from_directory(d)
     assert not any("_imaging" in n or "_stim" in n for n in schedule.experiment_names)
+
+
+def test_dry_run_stimulation_last(yml_experiment_dir):
+    """[stimulation] order = "last": the run completes and every imaging
+    frame of a timepoint is taken before that timepoint's stimulation."""
+    config = yml_experiment_dir / "pyclm_config.toml"
+    config.write_text(
+        config.read_text().replace('format = "hdf5"', 'format = "ome-zarr"')
+    )
+    for toml in yml_experiment_dir.glob("bar*.toml"):
+        toml.write_text(
+            toml.read_text().replace("[stimulation]\n", '[stimulation]\norder = "last"\n', 1)
+        )
+    run_pyclm(yml_experiment_dir, dry=True)
+
+    import pyclm.io as pio
+
+    for store in sorted(yml_experiment_dir.glob("*.zarr")):
+        with pio.open(store) as exp:
+            rows = exp.frames.to_pylist()
+            by_t = {}
+            for r in rows:
+                by_t.setdefault(r["t"], []).append(r)
+            checked = 0
+            for t, rs in by_t.items():
+                stim = [r for r in rs if r["kind"] == "stim_event"]
+                imaging = [r for r in rs if r["kind"] != "stim_event"]
+                if stim and imaging:
+                    assert max(r["completed_at"] for r in imaging) <= min(
+                        r["completed_at"] for r in stim
+                    )
+                    checked += 1
+            assert checked

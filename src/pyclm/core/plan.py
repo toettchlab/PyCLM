@@ -52,7 +52,8 @@ class PlannedEvent:
 
     ``kind`` is one of ``"request_pattern"``, ``"update_pattern"``,
     ``"position"``, ``"acquire"``, in that order per position: the SLM
-    handshake precedes the stage move. ``index`` identifies the frame
+    handshake precedes the stage move (with ``[stimulation] order = "last"``
+    it comes after the imaging frames, just before the stimulation frame). ``index`` identifies the frame
     (``{"t", "p", "c"}``; ``c`` absent for non-acquisition events). Who
     consumes the frame is the Router's decision, not the event's.
 
@@ -200,17 +201,6 @@ class AcquisitionPlan:
             channels = []
             every_t = {}
             binning = {}
-            if stim_name is not None:
-                channels.append(
-                    useq.Channel(
-                        config=stim_name,
-                        group=group,
-                        exposure=float(stim.exposure),
-                        do_stack=False,
-                    )
-                )
-                every_t[stim_name] = int(stim.every_t)
-                binning[stim_name] = int(stim.binning)
             for cname, cfg in exp.channels.items():
                 channels.append(
                     useq.Channel(
@@ -219,6 +209,20 @@ class AcquisitionPlan:
                 )
                 every_t[cname] = int(cfg.every_t)
                 binning[cname] = int(cfg.binning)
+            if stim_name is not None:
+                stim_channel = useq.Channel(
+                    config=stim_name,
+                    group=group,
+                    exposure=float(stim.exposure),
+                    do_stack=False,
+                )
+                # [stimulation] order: "first" (default) or "last"
+                if getattr(exp, "stimulation_order", "first") == "last":
+                    channels.append(stim_channel)
+                else:
+                    channels.insert(0, stim_channel)
+                every_t[stim_name] = int(stim.every_t)
+                binning[stim_name] = int(stim.binning)
 
             meta = {
                 "experiment": name,
@@ -227,6 +231,7 @@ class AcquisitionPlan:
                 "stim_channel": stim_name,
                 "every_t": every_t,
                 "pattern_every_t": int(exp.pattern.every_t),
+                "stimulation_order": getattr(exp, "stimulation_order", "first"),
                 "binning": binning,
                 "pattern_requires": cls._requirements_by_name(
                     exp, stim_name, requirements.get(name)
@@ -413,7 +418,7 @@ class AcquisitionPlan:
         return list(self._template[experiment])
 
     def channels(self, experiment: str) -> list[str]:
-        """Channel names at a position, stimulation first, in acquisition order."""
+        """Channel names at a position in acquisition order (stimulation first unless ``[stimulation] order = "last"``)."""
         return [e.channel.config for e in self._template[experiment]]
 
     def stim_channel(self, experiment: str) -> str | None:
@@ -511,23 +516,34 @@ class AcquisitionPlan:
 
             if make_pattern:
                 out.append(PlannedEvent("request_pattern", t, name, base_index, offset))
-            # the SLM handshake comes before the stage move: the pattern is
-            # then in hand before anything is spent on the position
-            for e in acquisitions:
-                channel = e.channel.config
-                if channel == stim_name:
-                    out.append(
-                        PlannedEvent(
-                            "update_pattern",
-                            t,
-                            name,
-                            {**base_index, "c": channel},
-                            offset,
-                            channel,
-                            True,
-                            skippable=skippable,
-                        )
-                    )
+
+            def handshake(channel, _name=name, _offset=offset, _skip=skippable):
+                return PlannedEvent(
+                    "update_pattern",
+                    t,
+                    _name,
+                    {**base_index, "c": channel},
+                    _offset,
+                    channel,
+                    True,
+                    skippable=_skip,
+                )
+
+            # stimulation first: the SLM handshake comes before the stage move,
+            # so the pattern is in hand before anything is spent on the
+            # position. Stimulation last: the handshake comes just before the
+            # stimulation frame, after this timepoint's images
+            # (a visit with only the stimulation frame keeps the handshake
+            # first: a blank pattern then skips the move)
+            stim_last = (
+                self._meta[name].get("stimulation_order") == "last" and not stim_only
+            )
+            if not stim_last:
+                out.extend(
+                    handshake(e.channel.config)
+                    for e in acquisitions
+                    if e.channel.config == stim_name
+                )
             out.append(
                 PlannedEvent(
                     "position", t, name, base_index, offset, skippable=skippable
@@ -537,6 +553,8 @@ class AcquisitionPlan:
             for e in acquisitions:
                 channel = e.channel.config
                 is_stim = channel == stim_name
+                if is_stim and stim_last:
+                    out.append(handshake(channel))
                 index = {**base_index, "c": channel}
                 config = self.imaging_config(name, channel)
                 out.append(

@@ -197,6 +197,13 @@ class Stimulation(Strict):
         "to, one of the [slm.<label>] tables of pyclm_config.toml; default: "
         "MicroManager's SLM device (Core-SLM), with the top-level affine_transform",
     )
+    order: Literal["first", "last"] = Field(
+        "first",
+        description='when the stimulation frame is taken at a position: "first" '
+        '(before the imaging channels, the default) or "last" (after them, so each '
+        "timepoint's images are taken before its light; the DMD is set just before "
+        "the stimulation frame)",
+    )
     config_groups: dict[str, str] = Field(
         default_factory=dict, description="group = preset"
     )
@@ -505,6 +512,7 @@ class ExperimentConfig(Strict):
             tracking=tracking,
             segmentations=segmentations,
             slm=self.stimulation.slm,
+            stimulation_order=self.stimulation.order,
         )
 
     @classmethod

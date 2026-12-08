@@ -193,6 +193,7 @@ class Experiment:
         tracking: TrackingConfig | None = None,
         segmentations: dict[str, SegmentationConfig] | None = None,
         slm: str | None = None,
+        stimulation_order: str = "first",
     ):
         self.key = uuid4()
         self.experiment_name = experiment_name
@@ -200,6 +201,8 @@ class Experiment:
         self.stimulation = stimulation_config
         # the MicroManager SLM device the pattern goes to; None: the core's SLM
         self.slm = slm
+        # "first": the stimulation frame before the imaging channels; "last": after
+        self.stimulation_order = stimulation_order
         # every [segmentation] table by name, the default one ("segmentation") first
         named = dict(segmentations or {})
         default = segmentation
@@ -243,6 +246,7 @@ class Experiment:
             "channels": {k: v.as_dict() for k, v in self.channels.items()},
             "stimulation": self.stimulation.as_dict(),
             "slm": self.slm,
+            "stimulation_order": self.stimulation_order,
             "segmentation": self.segmentation.as_dict(),
             "segmentations": {k: v.as_dict() for k, v in self.segmentations.items()},
             "tracking": self.tracking.as_dict(),

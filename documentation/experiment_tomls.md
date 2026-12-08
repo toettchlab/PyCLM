@@ -48,6 +48,9 @@ presets = ["545", "638"]
 exposure = 200
 every_t = 1
 save = false              # keep the camera frame taken during stimulation?
+order = "first"           # "first" (default): light, then this timepoint's images;
+                          # "last": images first, then the light, with the DMD
+                          # set just before the stimulation frame
 
     [stimulation.config_groups]
     Channel = "DMD"
