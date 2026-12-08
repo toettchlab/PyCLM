@@ -56,6 +56,42 @@ def pattern_to_camera(
     return np.clip(full, 0, 255).astype(np.uint16)
 
 
+def dmd_reach(
+    affine,
+    slm_shape: tuple[int, int],
+    shape: tuple[int, int],
+    binning: int = 1,
+    roi_offset=(0, 0),
+) -> np.ndarray:
+    """
+    Which pixels of a (binned) camera frame of ``shape`` the DMD can light:
+    True where the pixel's center maps inside the DMD through the
+    camera-to-SLM ``affine`` (calibrated in the full unbinned frame).
+    """
+    from pyclm.core.manager import compose_affine
+
+    at = compose_affine(affine, roi_offset, binning).astype(np.float64)
+    h, w = shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    u = at[0, 0] * xx + at[0, 1] * yy + at[0, 2]
+    v = at[1, 0] * xx + at[1, 1] * yy + at[1, 2]
+    sh, sw = slm_shape
+    return (u >= -0.5) & (u < sw - 0.5) & (v >= -0.5) & (v < sh - 0.5)
+
+
+def reach_outline(mask: np.ndarray) -> np.ndarray:
+    """The one-pixel edge of a ``dmd_reach`` mask, inside the field."""
+    m = np.asarray(mask, dtype=bool)
+    if m.all() or not m.any():
+        return np.zeros_like(m)
+    inner = m.copy()
+    inner[1:, :] &= m[:-1, :]
+    inner[:-1, :] &= m[1:, :]
+    inner[:, 1:] &= m[:, :-1]
+    inner[:, :-1] &= m[:, 1:]
+    return m & ~inner
+
+
 def _roi_offset(exp) -> tuple[int, int]:
     roi = getattr(exp, "camera_roi", None)
     return (0, 0) if roi is None else (int(roi[0]), int(roi[1]))
@@ -65,15 +101,24 @@ def pattern_overlay(exp, group, shape: tuple[int, int], t: int) -> np.ndarray | 
     """
     The pattern in force at plan timepoint ``t`` as a frame of ``shape``
     (values 0-255): the stored camera-space pattern when the store has one
-    (resized if the stimulation binning differs from the group's), else the
-    DMD pattern warped back through the affine.
+    (resized if the stimulation binning differs from the group's), with the
+    pixels the DMD cannot reach set to 0, else the DMD pattern warped back
+    through the affine.
     """
     cam = exp.camera_pattern_at(t)
     if cam is not None:
         cam = np.asarray(cam)
         if tuple(cam.shape) != tuple(shape):
             cam = cv2.resize(cam, (shape[1], shape[0]), interpolation=cv2.INTER_NEAREST)
-        return cam.astype(np.uint16)
+        cam = cam.astype(np.uint16)
+        # the method draws over the whole frame; only what the DMD reaches is lit
+        slm_shape = getattr(exp, "slm_shape", None)
+        grid = getattr(exp, "grid", None)
+        if exp.affine_transform is not None and slm_shape is not None and not grid:
+            cam[~dmd_reach(
+                exp.affine_transform, slm_shape, shape, group.binning, _roi_offset(exp)
+            )] = 0
+        return cam
     if exp.affine_transform is None:
         return None
     pat = exp.pattern_at(t)
