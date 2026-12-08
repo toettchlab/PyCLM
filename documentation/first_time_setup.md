@@ -184,6 +184,39 @@ replaces the DMD image without switching the light off.
   blank the DMDs. The run's summary line in `log.log` reports how long the
   light was interrupted and the lit fraction of the run.
 
+### Commands before and after every run
+
+`[hooks]` runs the rig's own commands around each hardware run, without a
+watcher or wrapper script:
+
+```toml
+[hooks]
+on_start = ['python "C:\rig\tools\cam_keep_cold.py" --wait']
+on_exit = [
+    'python "C:\rig\tools\all_off.py" --no-dmd',
+    'python "C:\rig\tools\cam_keep_cold.py"',
+]
+timeout_seconds = 300   # per command
+run_on_dry = false      # dry runs skip the hooks unless true
+```
+
+- `on_start` runs before the microscope is loaded. A command that fails or
+  times out stops the run.
+- `on_exit` runs after the microscope's devices are released (so a command
+  can open the camera or a port), however the run ended: finished, stopped,
+  an error or Ctrl+C. A failing command is logged and the next one runs.
+- Commands are full command lines, run through the shell in the directory of
+  `pyclm_config.toml`. Use absolute paths for scripts that expect their own
+  working directory. Each gets `PYCLM_RUN_DIR`, `PYCLM_HOOK` and, for
+  `on_exit`, `PYCLM_OUTCOME` (`finished`, `stopped`, `crashed`,
+  `interrupted`) in its environment, so a script can act on how the run
+  ended.
+- Output goes to `log.log`; each command's exit code and time go to
+  `run_record.json` under `hooks`.
+- Nothing runs when the process is killed outright or the computer loses
+  power. Put the steps that make the rig safe in `on_start` as well, so the
+  next run cleans up after one that died.
+
 If your microscope has no SLM, set the shape to the physical DMD resolution anyway — PyCLM will skip hardware calls when no SLM device is detected.
 
 ### More than one DMD

@@ -636,6 +636,34 @@ class AcquisitionConfig(Strict):
     )
 
 
+class HooksConfig(Strict):
+    """
+    ``[hooks]`` of ``pyclm_config.toml``: commands of the rig run before the
+    hardware is loaded and after it is released, however the run ends.
+    """
+
+    on_start: list[str] = Field(
+        default_factory=list,
+        description="command lines run in order before the microscope is loaded "
+        "(for example: put the rig in a safe state, wait for the camera to cool); "
+        "a command that fails or times out stops the run",
+    )
+    on_exit: list[str] = Field(
+        default_factory=list,
+        description="command lines run in order after the microscope is released, "
+        "whether the run finished, was stopped or failed (for example: light "
+        "sources off, laser power to zero, camera cooler on); a failure is logged "
+        "and the next command still runs",
+    )
+    timeout_seconds: float = Field(
+        300.0, gt=0, description="seconds each command may take before it is stopped"
+    )
+    run_on_dry: bool = Field(
+        False,
+        description="run the hooks for dry runs too (default: hardware runs only)",
+    )
+
+
 def _check_affine(at) -> None:
     if len(at) != 2 or any(len(row) != 3 for row in at):
         raise ValueError(
@@ -728,6 +756,7 @@ class PyclmConfig(Strict):
     )
     acquisition: AcquisitionConfig = Field(default_factory=AcquisitionConfig)
     output: OutputConfig = Field(default_factory=OutputConfig)
+    hooks: HooksConfig = Field(default_factory=HooksConfig)
 
     @model_validator(mode="after")
     def _shape(self):

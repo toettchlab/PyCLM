@@ -121,6 +121,10 @@ class RealMicroscopeCore(MicroscopeCoreInterface):
     def clearCircularBuffer(self) -> None:
         self._core.clearCircularBuffer()
 
+    def unloadAllDevices(self) -> None:
+        """Release every device (before [hooks] on_exit, which may need them)."""
+        self._core.unloadAllDevices()
+
     def getShutterDevice(self) -> str:
         return self._core.getShutterDevice()
 

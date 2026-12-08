@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`[hooks]` in `pyclm_config.toml`.** `on_start` commands run before the
+  microscope is loaded (a failure stops the run); `on_exit` commands run
+  after its devices are released, however the run ended. For a rig's
+  safe-state steps (light sources off, laser power, camera cooler) without a
+  watcher. See "Commands before and after every run" in First-time setup.
+
 - **Light held on between frames.** `[acquisition] stimulation_timing =
   "hold"` switches the stimulation light on at each stimulation and leaves
   it on, interrupted only while imaging frames are taken (`hold_shutters`,
