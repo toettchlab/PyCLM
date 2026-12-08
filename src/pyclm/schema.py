@@ -669,6 +669,14 @@ class PyclmConfig(Strict):
         "adapters that share a vendor library which is not thread-safe (two DMDs "
         "of one vendor, for example)",
     )
+    device_working_dir: str | None = Field(
+        None,
+        description="the working folder while MicroManager loads and initializes "
+        "the devices; some vendor adapters (the Mightex Polygon) look for their SDK "
+        "folder there. Default: the MicroManager folder the adapters are loaded "
+        "from, as when the MicroManager GUI loads them; a path (relative to this "
+        'file) to use another folder; "." keeps the run\'s own working folder',
+    )
     focus_device: str = Field(
         "ZDrive", description="MicroManager focus (Z) device selected at start-up"
     )

@@ -298,8 +298,12 @@ def preview(
                 ],
             )
         from .core.real_core import RealMicroscopeCore
+        from .run_pyclm import _device_working_dir
 
-        core = RealMicroscopeCore()
+        core = RealMicroscopeCore(
+            parallel_device_initialization=config.parallel_device_initialization,
+            device_working_dir=_device_working_dir(config, found),
+        )
         core.loadSystemConfiguration(config.config_path)
         if config.focus_device:
             core.setFocusDevice(config.focus_device)
