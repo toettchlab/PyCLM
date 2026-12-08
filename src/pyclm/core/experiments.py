@@ -429,8 +429,10 @@ def get_device_properties(toml_dict, key):
     device_properties = []
     for k, v in toml_dict[key].items():
         try:
-            dev, prop = k.split("-")[0], k.split("-")[1]
-        except IndexError as e:
+            from ..schema import split_device_property
+
+            dev, prop = split_device_property(k)
+        except ValueError as e:
             raise IndexError(
                 f"error in device property {k}; should be formatted as device-property"
             ) from e

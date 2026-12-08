@@ -337,3 +337,27 @@ def test_a_toml_with_a_byte_order_mark_reads(tmp_path):
     path = tmp_path / "schedule.toml"
     path.write_bytes(b"\xef\xbb\xbf[timing]\nsteps = 3\n")
     assert read_toml(path) == {"timing": {"steps": 3}}
+
+
+def test_device_property_with_a_dash_in_the_device_label():
+    from pyclm.schema import split_device_property
+
+    assert split_device_property("Cam-Gain") == ("Cam", "Gain")
+    assert split_device_property("Dev1-AO0::Voltage") == ("Dev1-AO0", "Voltage")
+    assert split_device_property("Cam::Read-Mode") == ("Cam", "Read-Mode")
+    for bad in ("CamGain", "Dev1-AO0-Voltage", "::Gain", "Cam::"):
+        with pytest.raises(ValueError, match="Device-Property"):
+            split_device_property(bad)
+
+
+def test_device_property_with_a_dash_reaches_the_experiment(tmp_path):
+    text = FULL.replace('"Cam-Gain" = 2', '"Dev1-AO0::Voltage" = 0.3')
+    path = tmp_path / "exp.toml"
+    path.write_text(text)
+    exp = ExperimentConfig.from_file(path).to_experiment("exp.00")
+    found = [
+        (d.device, d.property, d.value)
+        for c in [*exp.channels.values(), exp.stimulation]
+        for d in c.get_device_properties()
+    ]
+    assert ("Dev1-AO0", "Voltage", 0.3) in found

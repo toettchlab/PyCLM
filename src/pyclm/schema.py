@@ -73,12 +73,33 @@ def _check_version(v: int) -> int:
     return v
 
 
+def split_device_property(key: str) -> tuple[str, str]:
+    """
+    ``"Device-Property"`` -> ``("Device", "Property")``. A device label or
+    property name that contains a dash (NI-DAQ outputs such as
+    ``Dev1-AO0``) is written with ``::`` between the two instead:
+    ``"Dev1-AO0::Voltage"``.
+    """
+    if "::" in key:
+        device, _, prop = key.partition("::")
+    elif key.count("-") == 1:
+        device, _, prop = key.partition("-")
+    else:
+        raise ValueError(
+            f'device property key {key!r} must be written "Device-Property", or '
+            '"Device::Property" when the device or property name contains a dash'
+        )
+    if not device or not prop:
+        raise ValueError(
+            f'device property key {key!r} must be written "Device-Property" '
+            '(or "Device::Property")'
+        )
+    return device, prop
+
+
 def _check_device_properties(table: dict) -> dict:
     for key in table:
-        if key.count("-") != 1 or not all(key.split("-")):
-            raise ValueError(
-                f'device property key {key!r} must be written "Device-Property"'
-            )
+        split_device_property(key)
     return table
 
 
@@ -814,7 +835,7 @@ def _groups(table: dict[str, str]) -> list[ConfigGroup]:
 def _props(table: dict[str, Scalar]) -> list[DeviceProperty]:
     out = []
     for key, value in table.items():
-        device, prop = key.split("-", 1)
+        device, prop = split_device_property(key)
         out.append(DeviceProperty(device, prop, value, check_type(value)))
     return out
 

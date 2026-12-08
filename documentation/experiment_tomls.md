@@ -22,6 +22,7 @@ Objective = "1-Plan Apo LmbdD0.80 20x"
 
 [device_properties]
 "Cam-Gain" = 2            # "<device>-<property>" = value
+"Dev1-AO0::Voltage" = 0.3 # "<device>::<property>" when a name contains a dash
 
 # Defaults for the imaging channels
 [imaging]
@@ -86,7 +87,9 @@ channel = "545"           # remaining keys are the method's keyword arguments
 
 **`[config_groups]`, `[device_properties]`** (optional). MicroManager
 configuration applied for every acquisition of this experiment: a table of
-`group = preset` pairs and a table of `"device-property" = value` pairs. The
+`group = preset` pairs and a table of `"device-property" = value` pairs
+(`"device::property"` when the device label or property name contains a
+dash, as NI-DAQ outputs such as `Dev1-AO0` do). The
 same two tables may appear inside `[imaging]`, inside a channel table and
 inside `[stimulation]`, where they apply to those acquisitions only.
 
