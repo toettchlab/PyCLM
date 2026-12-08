@@ -137,7 +137,11 @@ Then edit:
   Micro-Manager config group and the presets in it to image.
   `[stimulation]` is the light-patterning exposure: its config groups
   route light through the DMD, its `exposure` is how long the pattern is
-  shown each time,
+  shown each time, and `order = "last"` takes each timepoint's images
+  before its light (the default `"first"` stimulates, then images; ask
+  which the researcher wants when a baseline image before the first light
+  matters). A device property whose device label contains a dash is
+  written `"Device::Property"`,
   `[pattern]` holds `method` plus its arguments, `[segmentation]` is only
   for closed loop (`channels = ["545", "638"]` gives the method one color
   image of several imaging channels; `auto_normalize = true` lets Cellpose
