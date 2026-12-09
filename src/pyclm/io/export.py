@@ -61,6 +61,20 @@ def _roi_offset(exp) -> tuple[int, int]:
     return (0, 0) if roi is None else (int(roi[0]), int(roi[1]))
 
 
+def _planes_to_levels(planes: np.ndarray) -> np.ndarray:
+    """
+    One frame (0-255) from one pattern plane per DMD, each DMD its own gray
+    level so they stay apart where their patterns tile the field: DMD i adds
+    2**i / (2**n - 1) of 255 where it is lit (two DMDs: 85, 170, both 255).
+    """
+    planes = np.asarray(planes)
+    n = planes.shape[0]
+    out = np.zeros(planes.shape[1:], np.float64)
+    for i, p in enumerate(planes):
+        out += (np.asarray(p) > 0) * (2**i)
+    return np.round(out * 255.0 / (2**n - 1)).astype(np.uint16)
+
+
 def pattern_overlay(exp, group, shape: tuple[int, int], t: int) -> np.ndarray | None:
     """
     The pattern in force at plan timepoint ``t`` as a frame of ``shape``
@@ -72,7 +86,7 @@ def pattern_overlay(exp, group, shape: tuple[int, int], t: int) -> np.ndarray | 
     if cam is not None:
         cam = np.asarray(cam)
         if cam.ndim == 3:  # one plane per DMD (several DMDs in one experiment)
-            cam = cam.max(axis=0)
+            cam = _planes_to_levels(cam)
         if tuple(cam.shape) != tuple(shape):
             cam = cv2.resize(cam, (shape[1], shape[0]), interpolation=cv2.INTER_NEAREST)
         return cam.astype(np.uint16)
@@ -82,15 +96,16 @@ def pattern_overlay(exp, group, shape: tuple[int, int], t: int) -> np.ndarray | 
     if pat is None:
         return None
     pat = np.asarray(pat)
-    if pat.ndim == 3:  # one plane per DMD: warp each back, show their union
-        return np.max(
-            [
-                pattern_to_camera(
-                    p, exp.affine_transform, shape, group.binning, _roi_offset(exp)
-                )
-                for p in pat
-            ],
-            axis=0,
+    if pat.ndim == 3:  # one plane per DMD: warp each back, one gray level each
+        return _planes_to_levels(
+            np.stack(
+                [
+                    pattern_to_camera(
+                        p, exp.affine_transform, shape, group.binning, _roi_offset(exp)
+                    )
+                    for p in pat
+                ]
+            )
         )
     return pattern_to_camera(
         pat, exp.affine_transform, shape, group.binning, _roi_offset(exp)
