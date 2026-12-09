@@ -361,6 +361,15 @@ def test_dry_run_with_one_experiment_on_two_dmds(tmp_path):
         assert camera[1].any()
         assert not (camera[0] & camera[1]).any()  # disk and ring do not overlap
 
+        # the viewer and movie overlay shows both planes as one frame
+        from pyclm.io.export import pattern_overlay
+
+        group = next(iter(exp.groups.values()))
+        shape = camera.shape[1:]
+        overlay = pattern_overlay(exp, group, shape, exp.current_t)
+        assert overlay.shape == shape
+        assert (overlay > 0).sum() == (camera.max(axis=0) > 0).sum()
+
 
 def test_hdf5_output_refuses_two_dmds(tmp_path):
     from pyclm import run_pyclm

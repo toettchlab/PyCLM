@@ -71,6 +71,8 @@ def pattern_overlay(exp, group, shape: tuple[int, int], t: int) -> np.ndarray | 
     cam = exp.camera_pattern_at(t)
     if cam is not None:
         cam = np.asarray(cam)
+        if cam.ndim == 3:  # one plane per DMD (several DMDs in one experiment)
+            cam = cam.max(axis=0)
         if tuple(cam.shape) != tuple(shape):
             cam = cv2.resize(cam, (shape[1], shape[0]), interpolation=cv2.INTER_NEAREST)
         return cam.astype(np.uint16)
@@ -79,6 +81,17 @@ def pattern_overlay(exp, group, shape: tuple[int, int], t: int) -> np.ndarray | 
     pat = exp.pattern_at(t)
     if pat is None:
         return None
+    pat = np.asarray(pat)
+    if pat.ndim == 3:  # one plane per DMD: warp each back, show their union
+        return np.max(
+            [
+                pattern_to_camera(
+                    p, exp.affine_transform, shape, group.binning, _roi_offset(exp)
+                )
+                for p in pat
+            ],
+            axis=0,
+        )
     return pattern_to_camera(
         pat, exp.affine_transform, shape, group.binning, _roi_offset(exp)
     )
