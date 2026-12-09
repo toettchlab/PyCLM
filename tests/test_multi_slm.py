@@ -373,6 +373,15 @@ def test_dry_run_with_one_experiment_on_two_dmds(tmp_path):
         assert set(np.unique(overlay[camera[0] > 0])) == {85}
         assert set(np.unique(overlay[camera[1] > 0])) == {170}
 
+        # the viewer's per-DMD layers: one plane and one label per DMD
+        from pyclm.io.export import pattern_planes, slm_labels
+
+        assert slm_labels(exp) == ["dmd_a", "dmd_b"]
+        planes = pattern_planes(exp, group, shape, exp.current_t)
+        assert len(planes) == 2
+        assert ((planes[0] > 0) == (camera[0] > 0)).all()
+        assert ((planes[1] > 0) == (camera[1] > 0)).all()
+
 
 def test_hdf5_output_refuses_two_dmds(tmp_path):
     from pyclm import run_pyclm

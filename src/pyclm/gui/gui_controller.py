@@ -37,7 +37,7 @@ import numpy as np
 from qtpy import QtCore, QtWidgets
 
 from pyclm import io as pyclm_io
-from pyclm.io.export import pattern_overlay
+from pyclm.io.export import pattern_planes, slm_labels
 
 from .widgets import RunOverview
 
@@ -183,8 +183,13 @@ class Stacks:
             self.channels[key] = stack
         return stack
 
-    def pattern(self, gkey: str, every_t, t_delay, shape) -> ChannelStack:
-        key = f"{gkey}/pattern"
+    PLANE_COLORMAPS = ("cyan", "red", "yellow", "magenta")
+
+    def pattern(
+        self, gkey: str, every_t, t_delay, shape, dmd: str | None = None, plane: int = 0
+    ) -> ChannelStack:
+        """The pattern layer of a group; with ``dmd``, one layer per DMD."""
+        key = f"{gkey}/pattern" if dmd is None else f"{gkey}/pattern {dmd}"
         stack = self.patterns.get(key)
         if stack is None:
             layer = self._new_layer(
@@ -192,7 +197,7 @@ class Stacks:
                 every_t,
                 t_delay,
                 shape,
-                colormap="cyan",
+                colormap=self.PLANE_COLORMAPS[plane % len(self.PLANE_COLORMAPS)],
                 opacity=0.25,
                 contrast_limits=(0, 255),
                 blending="additive",
@@ -216,6 +221,8 @@ class LiveExperiment:
         self.requested = [_resolve_layer(self.exp, k) for k in layers]
         self.requested = [r for r in self.requested if r is not None]
         self.gkeys: dict[str, str] = {}
+        # one pattern layer per DMD for an experiment on several DMDs
+        self.dmds: list[str | None] = slm_labels(self.exp) or [None]
         for group, channel in self.requested:
             g = self.exp.groups[group]
             shape = g.shape if g.shape != (0, 0) else (1, 1)
@@ -224,7 +231,8 @@ class LiveExperiment:
             )
             stacks.channel(gkey, channel, g.every_t, g.t_delay, shape)
             if self.exp.affine_transform is not None:
-                stacks.pattern(gkey, g.every_t, g.t_delay, shape)
+                for k, dmd in enumerate(self.dmds):
+                    stacks.pattern(gkey, g.every_t, g.t_delay, shape, dmd, k)
         self.refresh()
 
     @property
@@ -254,13 +262,18 @@ class LiveExperiment:
                 changed.add(stack)
 
                 if self.exp.affine_transform is not None:
-                    pstack = self.stacks.pattern(gkey, g.every_t, g.t_delay, (1, 1))
-                    if (self.index, i) not in pstack.loaded:
-                        overlay = pattern_overlay(
-                            self.exp, g, frame.shape, g.global_t(i)
-                        )
-                        if overlay is not None:
-                            pstack.put(self.index, i, overlay)
+                    pstacks = [
+                        self.stacks.pattern(gkey, g.every_t, g.t_delay, (1, 1), dmd, k)
+                        for k, dmd in enumerate(self.dmds)
+                    ]
+                    if any((self.index, i) not in ps.loaded for ps in pstacks):
+                        planes = pattern_planes(self.exp, g, frame.shape, g.global_t(i))
+                        if planes is not None:
+                            if len(planes) != len(pstacks):  # one layer: union
+                                planes = [np.max(planes, axis=0)]
+                                pstacks = pstacks[:1]
+                            for ps, plane in zip(pstacks, planes, strict=True):
+                                ps.put(self.index, i, plane)
         return changed
 
     def close(self):

@@ -61,6 +61,38 @@ def _roi_offset(exp) -> tuple[int, int]:
     return (0, 0) if roi is None else (int(roi[0]), int(roi[1]))
 
 
+def slm_labels(exp) -> list[str]:
+    """The DMD labels of an experiment on several DMDs (OME-Zarr ``slms``), else []."""
+    root = getattr(exp, "_root", None)
+    try:
+        slms = dict(root.attrs["pyclm"]).get("slms") or []
+    except Exception:
+        return []
+    return [str(s.get("label", i)) for i, s in enumerate(slms)]
+
+
+def pattern_planes(
+    exp, group, shape: tuple[int, int], t: int
+) -> list[np.ndarray] | None:
+    """
+    The pattern in force at plan timepoint ``t`` as one frame of ``shape``
+    (0-255) per DMD: the stored camera-space planes, or the single overlay of
+    ``pattern_overlay`` as a one-item list for an experiment on one DMD.
+    """
+    cam = exp.camera_pattern_at(t)
+    if cam is not None and np.asarray(cam).ndim == 3:
+        out = []
+        for plane in np.asarray(cam):
+            if tuple(plane.shape) != tuple(shape):
+                plane = cv2.resize(
+                    plane, (shape[1], shape[0]), interpolation=cv2.INTER_NEAREST
+                )
+            out.append(plane.astype(np.uint16))
+        return out
+    one = pattern_overlay(exp, group, shape, t)
+    return None if one is None else [one]
+
+
 def _planes_to_levels(planes: np.ndarray) -> np.ndarray:
     """
     One frame (0-255) from one pattern plane per DMD, each DMD its own gray
