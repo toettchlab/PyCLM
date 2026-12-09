@@ -117,7 +117,7 @@ print("RESULT " + json.dumps(out))
 """
 
 
-def run_scenario(directory: Path) -> dict:
+def run_scenario(directory: Path, scenario: str = SCENARIO) -> dict:
     if sys.platform.startswith("linux") and not (
         os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
     ):
@@ -127,7 +127,7 @@ def run_scenario(directory: Path) -> dict:
         [str(Path(__file__).parent), env.get("PYTHONPATH", "")]
     )
     proc = subprocess.run(
-        [sys.executable, "-c", SCENARIO, str(directory)],
+        [sys.executable, "-c", scenario, str(directory)],
         capture_output=True,
         text=True,
         env=env,
@@ -169,3 +169,57 @@ def test_viewer_positions_as_an_axis(two_positions):
     assert c["limits_after_normalize"] != [0, 5000]
     assert c["auto_after_checkbox"]
     assert c["limits_after_checkbox"] != [0, 5000]
+
+
+# an agent's viewer.py, a viewer that finds outputs as they appear, a snapshot
+HOOKS_SCENARIO = r"""
+import json, sys
+from pathlib import Path
+import numpy as np
+from pyclm.gui import custom, instance
+from pyclm.gui.gui_controller import ViewerApp
+
+d = Path(sys.argv[1])
+(d / "viewer.py").write_text(
+    "from pyclm.gui.custom import layer\n"
+    "@layer('high', channel='545', kind='labels')\n"
+    "def high(ctx):\n"
+    "    return ctx.frame > 500\n"
+    "def setup(viewer):\n"
+    "    viewer.title = 'custom title'\n"
+)
+app = ViewerApp([], d / "status.json", d, show=False,
+                hooks=custom.find(d), discover=True, record=True)
+out = {"before": list(app.positions), "record": instance.read(d)["pid"]}
+app.refresh()   # the outputs are found on the timer tick
+out["after"] = list(app.positions)
+out["customs"] = list(app.stacks.customs)
+high = app.stacks.customs["imaging/high"].data
+out["high_b"] = int(high[1].max())       # b.00 frames are 1000+
+out["high_a"] = int(high[0].max())       # a.00 frames are 10+
+out["title"] = app.viewer.title
+out["newest_b"] = app.newest_t(1)
+png = app.snapshot(d / "snap.png", position="b.00")
+import imageio.v3 as iio
+img = iio.imread(png)
+out["snap_mean"] = float(img[..., :3].mean())
+out["viewed"] = app.current_position
+app.close()
+out["record_after_close"] = (d / "viewer.json").exists()
+app.viewer.close()
+print("RESULT " + json.dumps(out))
+"""
+
+
+def test_viewer_hooks_discovery_snapshot(two_positions):
+    out = run_scenario(two_positions, HOOKS_SCENARIO)
+    assert out["before"] == []  # nothing until the first tick looks
+    assert out["after"] == ["a.00", "b.00"]
+    assert out["record"] > 0
+    assert out["customs"] == ["imaging/high"]
+    assert (out["high_a"], out["high_b"]) == (0, 1)
+    assert out["title"] == "custom title"
+    assert out["newest_b"] == 3  # the stimulation group images every t
+    assert out["viewed"] == 1
+    assert out["snap_mean"] > 0  # drawn, not a black hidden canvas
+    assert not out["record_after_close"]

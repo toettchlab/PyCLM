@@ -15,7 +15,7 @@ pyclm export <dir> [channels]   write ImageJ hyperstacks for finished outputs
 pyclm export <dir> --movies     write an MP4 preview movie per position
 pyclm pack <dir> <destination>  copy a finished run as a few zip files, checked
 pyclm stitch <dir>              one image of every position's newest frame, placed by stage
-pyclm gui <dir>                 open the live viewer
+pyclm gui <dir> [--detached]    open the live viewer (--snapshot PNG: save the view, no window)
 ```
 
 `pyclm <dir> [--dry] [--gui]`, the form from before these subcommands
@@ -215,8 +215,9 @@ directory:
 | `detached.json` | process id, the exact command, start time, where the output goes |
 | `detached.log` | the run's console output: warnings, errors, a traceback if it crashes |
 
-`log.log` is written as in any run. `--detached` cannot be combined with
-`--gui`; open the viewer on the running directory with `pyclm gui <dir>`. To
+`log.log` is written as in any run. With `--gui` the live viewer opens in
+a process of its own too (output in `viewer.log`), so closing the terminal
+closes neither the run nor the window. To
 stop a detached run, send it a `stop_run` command (below); this ends it
 cleanly and keeps everything acquired.
 
@@ -282,6 +283,52 @@ uv run pyclm gui my_experiment
 ```
 
 See [Data format](data_format.md) for what the export contains.
+
+### The live viewer
+
+`pyclm gui <dir>` opens a napari window on a running or finished directory.
+It only reads files. Positions are a slider (and a list and minimap in the
+dock), time is in plan timepoints, the DMD pattern in force is a colored
+overlay (one layer per DMD for an experiment on several), and contrast
+follows the newest frame until you move a slider. Opened before the run has
+written anything, it waits and adds each output as it appears.
+
+| Option | What it does |
+| --- | --- |
+| `--detached` | open the window in its own process and return |
+| `--position P`, `--t T` | open on this position (name or index) and plan timepoint |
+| `--snapshot out.png` | save what the window would show and exit, without showing it |
+| `--hooks file.py` | extra layers from this file instead of `<dir>/viewer.py` |
+| `--new-window` | open even if a viewer is already open on the directory |
+
+One viewer per directory: the open viewer writes `viewer.json`, and a
+second `pyclm gui` on the same directory says so instead of opening another
+window. A record left by a viewer that crashed is ignored.
+
+**Extra layers: `viewer.py`.** A `viewer.py` in the experiment directory adds
+layers computed from each frame, without changing PyCLM:
+
+```python
+import numpy as np
+from pyclm.gui.custom import layer
+
+@layer("bright nuclei", channel="545", kind="labels")
+def bright(ctx):
+    return ctx.frame > 2000
+
+@layer("638 / 545", channel="638", colormap="magma")
+def ratio(ctx):
+    return ctx.frame / np.maximum(ctx.other("545"), 1)
+
+def setup(viewer):          # optional: any change to the napari viewer
+    viewer.grid.enabled = True
+```
+
+Each function gets the frame of `channel` (`ctx.frame`, `ctx.t`,
+`ctx.position`, `ctx.other(channel)`, `ctx.labels(name)`, `ctx.pattern()`)
+and returns a 2D array the size of the frame, or `None`. `kind` is `image`
+or `labels`; other keywords go to napari. A function that raises is named
+in the status bar and skipped; the viewer keeps running.
 
 ### Preview movies: `--movies`
 

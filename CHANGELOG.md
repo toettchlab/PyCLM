@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Live viewer.** `pyclm run --detached --gui` opens the viewer in a
+  process of its own next to the run, and `pyclm gui --detached` reopens
+  it; one viewer per directory (`viewer.json`). A viewer opened before the
+  run has written anything adds outputs as they appear. `viewer.py` in the
+  experiment directory adds layers computed from each frame
+  (`pyclm.gui.custom.layer`); `pyclm gui --snapshot out.png` saves the view
+  without a window; `--position`, `--t`. Imaging channels are blended
+  additively, one color per channel name when there are several, so a
+  group with no frame at the viewed position no longer hides the others;
+  auto-contrast uses the newest frame instead of the slice on screen.
+
 - **`[hooks]` in `pyclm_config.toml`.** `on_start` commands run before the
   microscope is loaded (a failure stops the run); `on_exit` commands run
   after its devices are released, however the run ended. For a rig's
