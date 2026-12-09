@@ -197,9 +197,8 @@ def test_launch_records_and_windows_flags(tmp_path):
     assert "job object" in run.text()
 
 
-def test_detached_refuses_gui_and_check_errors(tmp_path, capsys):
-    assert cli.main(["run", str(tmp_path), "--detached", "--gui"]) == 1
-    # an empty directory fails the check, so nothing starts
+def test_detached_refuses_check_errors(tmp_path, capsys):
+    # an empty directory fails the check, so nothing starts (and no viewer opens)
     assert cli.main(["run", str(tmp_path), "--detached"]) == 1
     assert "not started" in capsys.readouterr().out
     assert not (tmp_path / "detached.json").exists()

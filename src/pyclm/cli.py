@@ -3,7 +3,7 @@ The ``pyclm`` command.
 
 ::
 
-    pyclm run <dir> [--config FILE] [--dry] [--gui | --detached] [--no-check | --force]
+    pyclm run <dir> [--config FILE] [--dry] [--gui] [--detached] [--no-check | --force]
     pyclm watch <dir> [--every-s S] [--once] [--images] [--on-flag CMD] [--then CMD]
     pyclm check <dir> [--config FILE] [--mm-config FILE] [--dry] [--fix]
     pyclm preview <dir> <experiment> (--image FILE | --snap) [--config FILE] [--out DIR] [--t N | --t A:B[:STEP]]
@@ -11,7 +11,7 @@ The ``pyclm`` command.
     pyclm pack <dir> <destination> [--no-zip] [--checksums] [--force]
     pyclm pack --verify <copy> | --unpack <copy> <destination>
     pyclm stitch <dir> [--channel C] [--orientation O] [--every-s S]
-    pyclm gui <dir>
+    pyclm gui <dir> [--detached] [--snapshot PNG] [--position P] [--t T] [--hooks FILE]
     pyclm new <dir> [--template open-loop|closed-loop] [--name NAME] [--demo]
 
 ``pyclm <dir> [--dry] [--gui]`` (the form before Stage 5) still means ``run``.
@@ -51,7 +51,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("directory", help="directory containing the experiment files")
     p.add_argument("--config", default=None, help="path to pyclm_config.toml")
     p.add_argument("--dry", action="store_true", help="run on the virtual microscope")
-    p.add_argument("--gui", action="store_true", help="open the live viewer")
+    p.add_argument(
+        "--gui",
+        action="store_true",
+        help="open the live viewer (with --detached, in its own process as well)",
+    )
     p.add_argument(
         "--detached",
         action="store_true",
@@ -288,6 +292,28 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("gui", help="open the live viewer on an experiment directory")
     p.add_argument("directory")
+    p.add_argument(
+        "--detached",
+        action="store_true",
+        help="open it in its own process and return; closing this terminal or "
+        "agent does not close the window (output in <dir>/viewer.log)",
+    )
+    p.add_argument(
+        "--snapshot",
+        default=None,
+        metavar="PNG",
+        help="save what the viewer would show as an image and exit (no window)",
+    )
+    p.add_argument("--position", default=None, help="position name or index")
+    p.add_argument("--t", type=int, default=None, help="plan timepoint")
+    p.add_argument(
+        "--hooks", default=None, help="extra layers file (default: <dir>/viewer.py)"
+    )
+    p.add_argument(
+        "--new-window",
+        action="store_true",
+        help="open even if a viewer is already open on this directory",
+    )
     p.set_defaults(func=cmd_gui)
 
     p = sub.add_parser("new", help="create an experiment directory from a template")
@@ -343,12 +369,15 @@ def _run_detached(args) -> int:
     from .check import check_directory
     from .detach import launch
 
-    if args.gui:
-        print(
-            "error: --detached and --gui do not go together; open the viewer with pyclm gui"
-        )
-        return 1
     directory = Path(args.directory)
+    if args.gui:
+        from .gui import GuiUnavailable, require_gui
+
+        try:
+            require_gui()
+        except GuiUnavailable as e:
+            print(f"error: {e}")
+            return 1
     if not args.dry:
         from .lock import RunLocked, holder, lock_path
 
@@ -364,7 +393,22 @@ def _run_detached(args) -> int:
             return 1
     started = launch(directory, args.config, dry=args.dry)
     print(started.text())
+    if args.gui:
+        _open_viewer_detached(directory)
     return 0
+
+
+def _open_viewer_detached(directory: Path, extra: list[str] = ()) -> None:
+    from .detach import VIEWER_LOG_NAME, launch_viewer
+    from .gui import instance
+
+    rec = None if "--new-window" in extra else instance.running(directory)
+    if rec:
+        print(f"the viewer is already open (pid {rec.get('pid')})")
+        return
+    pid = launch_viewer(directory, extra)
+    print(f"opened the viewer in its own process (pid {pid})")
+    print(f"  console output: {Path(directory).resolve() / VIEWER_LOG_NAME}")
 
 
 def cmd_watch(args) -> int:
@@ -545,9 +589,20 @@ def cmd_gui(args) -> int:
     except GuiUnavailable as e:
         print(f"error: {e}")
         return 1
+    extra: list[str] = []
+    for flag in ("snapshot", "position", "t", "hooks"):
+        value = getattr(args, flag, None)
+        if value is not None:
+            extra += [f"--{flag}", str(value)]
+    if getattr(args, "new_window", False):
+        extra.append("--new-window")
+    if getattr(args, "detached", False) and not getattr(args, "snapshot", None):
+        _open_viewer_detached(Path(args.directory), extra)
+        return 0
+
     from .gui.gui_controller import main as gui_main
 
-    return gui_main([args.directory])
+    return gui_main([args.directory, *extra])
 
 
 def cmd_new(args) -> int:

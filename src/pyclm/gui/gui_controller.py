@@ -39,6 +39,7 @@ from qtpy import QtCore, QtWidgets
 from pyclm import io as pyclm_io
 from pyclm.io.export import pattern_planes, slm_labels
 
+from . import custom, instance
 from .widgets import RunOverview
 
 logger = logging.getLogger(__name__)
@@ -103,6 +104,7 @@ class ChannelStack:
     layer: napari.layers.Image
     loaded: set[tuple[int, int]] = field(default_factory=set)
     auto_contrast: bool = True
+    fixed: bool = False  # contrast set once (patterns, labels, given limits)
     _resetting: bool = False
 
     @property
@@ -126,11 +128,31 @@ class ChannelStack:
         else:
             self.layer.refresh()
         self.loaded.add((p, i))
+        self.newest = (p, i)
+
+    newest: tuple[int, int] | None = None
+    channel: str = ""
 
     def reset_contrast(self) -> None:
+        """
+        Contrast from the newest frame stored, not from the slice on screen:
+        with positions of different cadence the slice shown can be an empty
+        position of this layer, which would set the limits to (0, 1).
+        """
         self._resetting = True
         try:
-            self.layer.reset_contrast_limits()
+            if self.newest is None:
+                self.layer.reset_contrast_limits()
+                return
+            frame = np.asarray(self.layer.data[self.newest])
+            lo, hi = float(frame.min()), float(frame.max())
+            if hi <= lo:
+                hi = lo + 1
+            self.layer.contrast_limits_range = (
+                min(lo, self.layer.contrast_limits_range[0]),
+                max(hi, self.layer.contrast_limits_range[1]),
+            )
+            self.layer.contrast_limits = (lo, hi)
         finally:
             self._resetting = False
 
@@ -147,6 +169,7 @@ class Stacks:
         self.viewer = viewer
         self.channels: dict[str, ChannelStack] = {}
         self.patterns: dict[str, ChannelStack] = {}
+        self.customs: dict[str, ChannelStack] = {}
         self._cadence: dict[str, tuple[int, int]] = {}
 
     def group_key(self, group: str, every_t: int, t_delay: int) -> str:
@@ -163,9 +186,12 @@ class Stacks:
             self._cadence.setdefault(key, (every_t, t_delay))
         return key
 
-    def _new_layer(self, name, every_t, t_delay, shape, **kwargs):
-        data = np.zeros((1, 1, *shape), dtype=np.uint16)
-        return self.viewer.add_image(
+    def _new_layer(
+        self, name, every_t, t_delay, shape, kind="image", dtype=np.uint16, **kwargs
+    ):
+        data = np.zeros((1, 1, *shape), dtype=dtype)
+        add = self.viewer.add_labels if kind == "labels" else self.viewer.add_image
+        return add(
             data,
             name=name,
             scale=(1, every_t, 1, 1),
@@ -177,11 +203,33 @@ class Stacks:
         key = f"{gkey}/{channel}"
         stack = self.channels.get(key)
         if stack is None:
-            layer = self._new_layer(key, every_t, t_delay, shape)
+            # additive: a group with no frame at the viewed position (another
+            # cadence) is black there and must not hide the groups below it
+            layer = self._new_layer(key, every_t, t_delay, shape, blending="additive")
             stack = ChannelStack(key, every_t, t_delay, layer)
+            stack.channel = channel
             layer.events.contrast_limits.connect(stack._on_contrast_changed)
             self.channels[key] = stack
+            self._color_channels()
         return stack
+
+    CHANNEL_COLORMAPS = ("green", "magenta", "yellow", "blue")
+
+    def _color_channels(self) -> None:
+        """Gray for one imaging channel; one color per channel name for several."""
+        names: list[str] = []
+        for stack in self.channels.values():
+            if stack.channel not in names:
+                names.append(stack.channel)
+        for stack in self.channels.values():
+            k = names.index(stack.channel)
+            cmap = (
+                "gray"
+                if len(names) == 1
+                else self.CHANNEL_COLORMAPS[k % len(self.CHANNEL_COLORMAPS)]
+            )
+            if stack.layer.colormap.name != cmap:
+                stack.layer.colormap = cmap
 
     PLANE_COLORMAPS = ("cyan", "red", "yellow", "magenta")
 
@@ -202,21 +250,61 @@ class Stacks:
                 contrast_limits=(0, 255),
                 blending="additive",
             )
-            stack = ChannelStack(key, every_t, t_delay, layer, auto_contrast=False)
+            stack = ChannelStack(
+                key, every_t, t_delay, layer, auto_contrast=False, fixed=True
+            )
             self.patterns[key] = stack
         return stack
 
+    def custom(
+        self, gkey: str, hook: custom.LayerHook, every_t, t_delay, shape
+    ) -> ChannelStack:
+        """The layer of a ``viewer.py`` ``@layer`` function for a group."""
+        key = f"{gkey}/{hook.name}"
+        stack = self.customs.get(key)
+        if stack is None:
+            labels = hook.kind == "labels"
+            layer = self._new_layer(
+                key,
+                every_t,
+                t_delay,
+                shape,
+                kind=hook.kind,
+                dtype=np.int32 if labels else np.float32,
+                **hook.kwargs,
+            )
+            auto = not labels and "contrast_limits" not in hook.kwargs
+            stack = ChannelStack(
+                key, every_t, t_delay, layer, auto_contrast=auto, fixed=not auto
+            )
+            if auto:
+                layer.events.contrast_limits.connect(stack._on_contrast_changed)
+            self.customs[key] = stack
+        return stack
+
     def all(self) -> list[ChannelStack]:
-        return [*self.channels.values(), *self.patterns.values()]
+        return [
+            *self.channels.values(),
+            *self.patterns.values(),
+            *self.customs.values(),
+        ]
 
 
 # ============================================================ experiments
 class LiveExperiment:
     """One experiment output feeding position ``index`` of the shared stacks."""
 
-    def __init__(self, stacks: Stacks, path: str, layers: list[str], index: int):
+    def __init__(
+        self,
+        stacks: Stacks,
+        path: str,
+        layers: list[str],
+        index: int,
+        hooks: list[custom.LayerHook] = (),
+    ):
         self.stacks = stacks
         self.index = index
+        self.path = str(path)
         self.exp = pyclm_io.open(path)
         self.requested = [_resolve_layer(self.exp, k) for k in layers]
         self.requested = [r for r in self.requested if r is not None]
@@ -233,6 +321,19 @@ class LiveExperiment:
             if self.exp.affine_transform is not None:
                 for k, dmd in enumerate(self.dmds):
                     stacks.pattern(gkey, g.every_t, g.t_delay, shape, dmd, k)
+        # viewer.py layers: each on its channel, or the group's first requested one
+        firsts: dict[str, str] = {}
+        for group, channel in self.requested:
+            firsts.setdefault(group, channel)
+        self.hooks: dict[tuple[str, str], list[custom.LayerHook]] = {}
+        for group, channel in self.requested:
+            for hook in hooks:
+                wanted = hook.channel if hook.channel else firsts[group]
+                if wanted == channel:
+                    self.hooks.setdefault((group, channel), []).append(hook)
+                    g = self.exp.groups[group]
+                    shape = g.shape if g.shape != (0, 0) else (1, 1)
+                    stacks.custom(self.gkeys[group], hook, g.every_t, g.t_delay, shape)
         self.refresh()
 
     @property
@@ -260,6 +361,18 @@ class LiveExperiment:
                     continue
                 stack.put(self.index, i, frame)
                 changed.add(stack)
+
+                for hook in self.hooks.get((group, channel), ()):
+                    ctx = custom.FrameContext(
+                        frame, channel, g.global_t(i), i, self.name, g, self.exp
+                    )
+                    out = hook(ctx)
+                    if out is not None:
+                        cstack = self.stacks.custom(
+                            gkey, hook, g.every_t, g.t_delay, (1, 1)
+                        )
+                        cstack.put(self.index, i, out)
+                        changed.add(cstack)
 
                 if self.exp.affine_transform is not None:
                     pstacks = [
@@ -359,17 +472,37 @@ class ViewerDock(QtWidgets.QWidget):
 
 # ================================================================== app
 class ViewerApp:
+    """
+    The viewer on an experiment directory.
+
+    :param specs: (output path, layer key) pairs to show; empty with
+        ``discover`` to show every output of ``experiment_dir`` as it appears
+        (a viewer opened together with a run starts before any output exists)
+    :param hooks: the ``viewer.py`` layers and ``setup`` (``custom.find``)
+    :param record: write ``viewer.json`` so a second ``pyclm gui`` on the same
+        directory does not open another window
+    """
+
     def __init__(
         self,
         specs: list[tuple[str, str]],
         status_path: Path | None = None,
         experiment_dir: Path | None = None,
         show: bool = True,
+        hooks: custom.Hooks | None = None,
+        discover: bool = False,
+        record: bool = False,
     ):
         self.viewer = napari.Viewer(show=show)
         self.status_path = status_path
         if experiment_dir is None and status_path is not None:
             experiment_dir = Path(status_path).parent
+        self.experiment_dir = experiment_dir
+        self.hooks = hooks or custom.Hooks()
+        self.discover = discover and experiment_dir is not None
+        self._recorded = bool(
+            record and experiment_dir and instance.claim(experiment_dir)
+        )
         self.dock = ViewerDock(experiment_dir)
         self.overview = self.dock.overview
         self.controls = self.dock.controls
@@ -377,22 +510,12 @@ class ViewerApp:
             self.dock, name="Run", area="right", tabify=False
         )
 
-        by_path: dict[str, list[str]] = {}
-        for path, layer in specs:
-            by_path.setdefault(path, []).append(layer)
         self.overview.refresh()
-        order = self._position_order(list(by_path))
         self.stacks = Stacks(self.viewer)
-        self.experiments = [
-            LiveExperiment(self.stacks, path, by_path[path], index)
-            for index, path in enumerate(order)
-        ]
-        self.positions = [e.name for e in self.experiments]
-        self.controls.set_positions(self.positions)
+        self.experiments: list[LiveExperiment] = []
+        self.positions: list[str] = []
+        self._add_outputs(specs)
         self.viewer.dims.axis_labels = AXIS_LABELS
-        first = next(iter(self.stacks.channels.values()), None)
-        if first is not None:
-            self.viewer.layers.selection.active = first.layer
         self.normalize_all()
 
         # position selection: list, minimap, keys, slider -> all in sync
@@ -405,6 +528,13 @@ class ViewerApp:
         self.viewer.bind_key("[", self.previous_position, overwrite=True)
         self.controls.select(0)
 
+        if self.hooks.setup is not None:
+            try:
+                self.hooks.setup(self.viewer)
+            except Exception as e:
+                logger.exception("viewer.py setup failed")
+                self.hooks.error = f"setup: {type(e).__name__}: {e}"
+
         self._fov_applied = False
         self._timer = QtCore.QTimer()
         self._timer.setInterval(1000)
@@ -414,6 +544,55 @@ class ViewerApp:
             self.viewer.window._qt_window.destroyed.connect(lambda *_: self.close())
         except Exception:
             pass
+
+    # --------------------------------------------------------- outputs
+    def _add_outputs(self, specs: list[tuple[str, str]]) -> bool:
+        """Open the outputs of ``specs`` not shown yet; True if any was added."""
+        by_path: dict[str, list[str]] = {}
+        for path, layer in specs:
+            by_path.setdefault(str(path), []).append(layer)
+        known = {e.path for e in self.experiments}
+        first_outputs = not self.experiments
+        new = [p for p in self._position_order(list(by_path)) if p not in known]
+        added = False
+        for path in new:
+            try:
+                live = LiveExperiment(
+                    self.stacks,
+                    path,
+                    by_path[path],
+                    len(self.experiments),
+                    self.hooks.layers,
+                )
+            except Exception as e:  # an output being created: next tick
+                logger.debug(f"cannot open {path} yet: {e}")
+                continue
+            self.experiments.append(live)
+            self.positions.append(live.name)
+            added = True
+        if added:
+            self.controls.set_positions(self.positions)
+            self.controls.select(self.current_position)
+            if first_outputs:
+                first = next(iter(self.stacks.channels.values()), None)
+                if first is not None:
+                    self.viewer.layers.selection.active = first.layer
+            self._fov_applied = False
+        return added
+
+    def _discover_outputs(self) -> bool:
+        """Every output of the directory, every group and channel (``discover``)."""
+        specs = []
+        for out in pyclm_io.find_experiments(self.experiment_dir):
+            if str(out) in {e.path for e in self.experiments}:
+                continue
+            try:
+                with pyclm_io.open(out) as exp:
+                    for gname, g in exp.groups.items():
+                        specs += [(str(out), f"{gname}/{c}") for c in g.channels]
+            except Exception:
+                continue
+        return self._add_outputs(specs) if specs else False
 
     # ------------------------------------------------------- positions
     def _position_order(self, paths: list[str]) -> list[str]:
@@ -455,19 +634,25 @@ class ViewerApp:
         self.controls.select(self.current_position)
 
     # -------------------------------------------------------- contrast
+    def _auto_stacks(self) -> list[ChannelStack]:
+        """The layers whose contrast follows the data: channels and viewer.py images."""
+        return [s for s in self.stacks.all() if not s.fixed]
+
     def _set_auto_contrast(self, on: bool) -> None:
-        for stack in self.stacks.channels.values():
+        for stack in self._auto_stacks():
             stack.auto_contrast = on
         if on:
             self.normalize_all()
 
     def normalize_all(self) -> None:
-        for stack in self.stacks.channels.values():
+        for stack in self._auto_stacks():
             stack.reset_contrast()
 
     # --------------------------------------------------------- refresh
     def refresh(self) -> int:
         status = self.overview.refresh()
+        if self.discover:
+            self._discover_outputs()
         self.show_status()
         self._apply_fov()
         changed: set[ChannelStack] = set()
@@ -512,20 +697,74 @@ class ViewerApp:
     def show_status(self):
         """The status line (from status.json, written by the Manager) in napari's status bar."""
         try:
-            self.viewer.status = self.overview.status.text()
+            text = self.overview.status.text()
+            if not self.experiments:
+                text += " | waiting for the run's outputs"
+            problems = [f"viewer.py: {self.hooks.error}"] if self.hooks.error else []
+            problems += [f"{h.name}: {h.error}" for h in self.hooks.layers if h.failed]
+            if problems:
+                text += " | " + "; ".join(problems)
+            self.viewer.status = text
         except Exception:
             pass
+
+    # ------------------------------------------------------ navigation
+    def newest_t(self, position: int | None = None) -> int | None:
+        """The newest plan timepoint loaded for a position (default: the viewed one)."""
+        p = self.current_position if position is None else position
+        ts = [
+            s.t_delay + i * s.every_t
+            for s in self.stacks.channels.values()
+            for (q, i) in s.loaded
+            if q == p
+        ]
+        return max(ts) if ts else None
+
+    def view_time(self, t: int) -> None:
+        """Show plan timepoint ``t`` (the time slider is in plan timepoints)."""
+        self.viewer.dims.set_point(1, t)
+
+    def snapshot(self, path, position=None, t=None, size=None) -> Path:
+        """
+        Save what the viewer shows as a PNG: ``position`` (index or name,
+        default the first) at plan timepoint ``t`` (default its newest frame).
+        """
+        if isinstance(position, str):
+            if position not in self.positions:
+                raise ValueError(
+                    f"no position {position!r}; the positions are {self.positions}"
+                )
+            position = self.positions.index(position)
+        self.view_position(position or 0)
+        if t is None:
+            t = self.newest_t()
+        if t is not None:
+            self.view_time(t)
+        self.viewer.reset_view()
+        # napari draws nothing into a hidden window: show it, but never on screen
+        qt_window = self.viewer.window._qt_window
+        qt_window.setAttribute(QtCore.Qt.WA_DontShowOnScreen, True)
+        qt_window.resize(1400, 1000)
+        qt_window.show()
+        QtWidgets.QApplication.processEvents()
+        self.viewer.reset_view()
+        path = Path(path)
+        self.viewer.screenshot(path=str(path), canvas_only=True, size=size, flash=False)
+        return path
 
     def close(self):
         self._timer.stop()
         for e in self.experiments:
             e.close()
+        if self._recorded:
+            instance.release(self.experiment_dir)
+            self._recorded = False
 
     def run(self):
         napari.run()
 
 
-def main(argv: list[str] | None = None) -> int:
+def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Live napari viewer for PyCLM outputs")
     p.add_argument("experiment", help="directory containing experiment files")
     p.add_argument(
@@ -535,28 +774,107 @@ def main(argv: list[str] | None = None) -> int:
         help='Repeatable: "file.zarr:imaging/545"',
     )
     p.add_argument(
+        "--hooks",
+        default=None,
+        help=f"extra layers from this file (default: <dir>/{custom.HOOKS_NAME})",
+    )
+    p.add_argument(
+        "--position", default=None, help="open on this position (name or index)"
+    )
+    p.add_argument("--t", type=int, default=None, help="open at this plan timepoint")
+    p.add_argument(
+        "--snapshot",
+        default=None,
+        metavar="PNG",
+        help="save the view as an image and exit, without showing a window",
+    )
+    p.add_argument(
+        "--new-window",
+        action="store_true",
+        help="open even if a viewer is already open on this directory",
+    )
+    p.add_argument(
         "--every_t", default=0, type=int, help="ignored; kept for compatibility"
     )
     p.add_argument("--config", help="ignored; kept for compatibility", default=None)
-    args = p.parse_args(argv)
+    return p
+
+
+def _specs_for(experiment_dir: Path, src) -> tuple[list[tuple[str, str]], bool]:
+    """The layers to show and whether to keep looking for new outputs."""
+    if src:
+        return list(src), False
+    layers_file = experiment_dir / "all_layers.txt"
+    if layers_file.exists():
+        return _load_layers_file(layers_file), False
+    specs = []
+    for out in pyclm_io.find_experiments(experiment_dir):
+        with pyclm_io.open(out) as exp:
+            for gname, g in exp.groups.items():
+                specs += [(str(out), f"{gname}/{c}") for c in g.channels]
+    return specs, True
+
+
+def _position_arg(value: str | None):
+    if value is None:
+        return None
+    return int(value) if value.isdigit() else value
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
     experiment_dir = Path(args.experiment)
+    if not experiment_dir.is_dir():
+        raise SystemExit(f"no such directory: {experiment_dir}")
+    hooks = custom.find(experiment_dir, args.hooks)
+    if hooks.error:
+        print(f"warning: viewer hooks not loaded: {hooks.error}")
+    specs, discover = _specs_for(experiment_dir, args.src)
 
-    if args.src:
-        specs = args.src
-    else:
-        layers_file = experiment_dir / "all_layers.txt"
-        if layers_file.exists():
-            specs = _load_layers_file(layers_file)
-        else:
-            specs = []
-            for out in pyclm_io.find_experiments(experiment_dir):
-                with pyclm_io.open(out) as exp:
-                    for gname, g in exp.groups.items():
-                        specs += [(str(out), f"{gname}/{c}") for c in g.channels]
-    if not specs:
-        raise SystemExit(f"no experiment outputs found in {experiment_dir}")
+    if args.snapshot:
+        if not specs:
+            raise SystemExit(f"no experiment outputs found in {experiment_dir}")
+        app = ViewerApp(
+            specs,
+            experiment_dir / "status.json",
+            experiment_dir,
+            show=False,
+            hooks=hooks,
+        )
+        try:
+            out = app.snapshot(args.snapshot, _position_arg(args.position), args.t)
+        finally:
+            app.close()
+            app.viewer.close()
+        print(f"saved {out}")
+        return 0
 
-    ViewerApp(specs, experiment_dir / "status.json", experiment_dir).run()
+    if not args.new_window:
+        rec = instance.running(experiment_dir)
+        if rec:
+            print(
+                f"a viewer is already open on {experiment_dir} "
+                f"(pid {rec.get('pid')}, since {rec.get('started')}); "
+                "add --new-window to open another"
+            )
+            return 0
+
+    app = ViewerApp(
+        specs,
+        experiment_dir / "status.json",
+        experiment_dir,
+        hooks=hooks,
+        discover=discover,
+        record=True,
+    )
+    position = _position_arg(args.position)
+    if isinstance(position, str):
+        app.view_label(position)
+    elif position is not None:
+        app.view_position(position)
+    if args.t is not None:
+        app.view_time(args.t)
+    app.run()
     return 0
 
 
