@@ -1,6 +1,6 @@
 # The `pyclm` command
 
-One command with six subcommands covers a run from the first file to the
+One command with nine subcommands covers a run from the first file to the
 exported stacks:
 
 ```
@@ -9,13 +9,18 @@ pyclm check <dir>               report what is wrong with it
 pyclm preview <dir> <experiment> --image frame.tif
                                 run the segmentation and the pattern method on one image
 pyclm run <dir> [--dry] [--gui] check it, then run it
+pyclm run <dir> --detached      check it, then run it in its own process
+pyclm watch <dir>               follow a run and flag what needs a person
 pyclm export <dir> [channels]   write ImageJ hyperstacks for finished outputs
+pyclm export <dir> --movies     write an MP4 preview movie per position
+pyclm pack <dir> <destination>  copy a finished run as a few zip files, checked
+pyclm stitch <dir>              one image of every position's newest frame, placed by stage
 pyclm gui <dir>                 open the live viewer
 ```
 
 `pyclm <dir> [--dry] [--gui]`, the form from before these subcommands
-existed, still means `pyclm run`. `convert_hdf5s` and `gui` remain as
-aliases of `export` and `gui`. Custom methods need the Python entry points
+existed, still means `pyclm run`. `convert_hdf5s` remains as an
+alias of `pyclm export`; the separate `gui` command was removed in 1.2.0 (use `pyclm gui`). Custom methods need the Python entry points
 (`run_pyclm`, `check_directory`, `preview`), which take the same
 dictionaries; see [custom pattern methods](custom_pattern_methods.md).
 
@@ -167,6 +172,107 @@ checks the directory, prints the report, and starts the run unless there
 are errors. `--dry` uses the virtual microscope, `--gui` opens the live
 viewer, `--config` names a `pyclm_config.toml` elsewhere.
 
+**One run at a time.** A run on the microscope (not a dry run) holds a lock
+while it runs, so a second `pyclm run` on the same computer refuses to start
+and says whose run holds the microscope, from which directory and since
+when. This covers another terminal, another person's agent and a second
+`--detached` launch. The lock is the file `microscope.lock` in
+`%PROGRAMDATA%\pyclm` on Windows, or in the system temporary folder
+elsewhere; set `PYCLM_LOCK_DIR` to put it somewhere else, for example a
+folder every user of a shared computer can write. A lock left by a run that
+crashed is replaced by the next run, with a warning in `log.log`. The lock
+and the run record name the person as `PYCLM_PERSON` gives it, when it is
+set (several people on one Windows login), and the login name otherwise.
+
+**The run record.** When a run ends, however it ends, it writes
+`run_record.json` into the directory: start, end and duration, host and
+user, the command, the PyCLM version (and git commit), the SHA-256 of
+`pyclm_config.toml` and of the Micro-Manager `.cfg`, per experiment the
+pattern method and its arguments, the segmentation and tracking methods and
+the last timepoint acquired, the outcome (`finished`, `stopped` or
+`crashed`, with the error), error and dropped-frame counts, flags from
+`pyclm watch`, and every output with its size. It is the file to read, or to
+copy into a project's records, to know what a run was without opening its
+data (see [data format](data_format.md)).
+
+### Runs that outlive the terminal: `--detached`
+
+```bash
+uv run pyclm run my_experiment --detached
+```
+
+checks the directory in the terminal, as above, then starts the run in a
+process of its own and returns at once. Closing the terminal, ending its
+process tree, or restarting a coding agent that typed the command does not
+stop the run. Use it for any run you will not sit next to, and always when an
+agent starts the run for you.
+
+The command prints the run's process id and writes two files into the
+directory:
+
+| File | What it holds |
+| --- | --- |
+| `detached.json` | process id, the exact command, start time, where the output goes |
+| `detached.log` | the run's console output: warnings, errors, a traceback if it crashes |
+
+`log.log` is written as in any run. `--detached` cannot be combined with
+`--gui`; open the viewer on the running directory with `pyclm gui <dir>`. To
+stop a detached run, send it a `stop_run` command (below); this ends it
+cleanly and keeps everything acquired.
+
+On Windows the run is started outside the terminal's console and process
+group, and outside its job object where the job allows that. If a job does
+not allow it (some remote-desktop and agent environments), the command says
+so: the run then still survives the terminal window closing, but not the job
+being closed. For runs that must survive anything, start
+`pyclm run <dir> --detached` from a Windows scheduled task.
+
+## `pyclm watch`
+
+```bash
+uv run pyclm watch my_experiment
+uv run pyclm watch my_experiment --once
+uv run pyclm watch my_experiment --images --on-flag "notify.bat"
+uv run pyclm watch my_experiment --then "python next_step.py"
+```
+
+follows a run from the files it writes anyway and flags what needs a
+person. It checks every 60 s (`--every-s`) until the run is done; `--once`
+checks once and exits with code 1 if anything is flagged. It never writes
+into `commands/` and cannot change or stop a run, so it is safe to start,
+stop and restart at any time, from any terminal, on a run that is going or
+finished.
+
+| Flag | Raised when |
+| --- | --- |
+| `no_status` | the directory has no `status.json` yet |
+| `stale` | `status.json` was not rewritten for `--stale-min` minutes (10) and the run is not done |
+| `stopped` | the process started by `--detached` has exited, and the run is not done |
+| `late` | an experiment's last acquisition was more than `--late-s` seconds late (default: one interval) |
+| `acquisition_error` | an experiment's count of failed acquisitions rose |
+| `process_error` | a process's error count in `status.json` rose |
+| `dropped_frames` | the writer dropped frames, or some could not be delivered |
+| `log_error` | new `ERROR` or `CRITICAL` lines, or a traceback, appeared in `log.log` |
+| `brightness` | with `--images`: a channel's newest frame has under 0.5 or over 2 times the median of its first |
+| `saturation` | with `--images`: over 1 % of a frame's pixels sit at the camera's maximum |
+| `focus` | with `--images`: a channel's newest frame is under half as sharp as its first |
+
+Counts (errors, dropped frames, log lines) are flagged when they rise, so one
+old error is reported once. The image thresholds are starting points; a
+pattern that dims or brightens the field on purpose will trip them.
+
+Each check prints one line and writes `watch/flags.json` (the latest check)
+and appends to `watch/flags_log.jsonl` inside the directory (`--out` puts
+them elsewhere). `pyclm check` and dry rehearsals ignore that folder.
+
+`--on-flag COMMAND` runs a command whenever a flag appears that it has not
+run for in the last `--quiet-min` minutes (30), with the path of
+`flags.json` added as its last argument. PyCLM sends no messages itself:
+the command decides how a person is told (an email, a phone push, a chat
+message, a sound). `--then COMMAND` waits until the run says it is done and
+its files have stopped changing for 30 s, runs the command, and exits with
+its exit code; use it to start the next run or an export overnight.
+
 ## `pyclm export` and `pyclm gui`
 
 ```bash
@@ -176,6 +282,29 @@ uv run pyclm gui my_experiment
 ```
 
 See [Data format](data_format.md) for what the export contains.
+
+### Preview movies: `--movies`
+
+```bash
+uv run pyclm export my_experiment --movies
+uv run pyclm export my_experiment 545 --movies --fps 15 --scale 0.5
+uv run pyclm export my_experiment --movies --split
+```
+
+writes `movies/<experiment>.mp4`, one movie per position, instead of the
+ImageJ stacks. Each movie frame is one imaging timepoint, with the
+channels side by side in gray. The light pattern in force at that time is
+a 40 % cyan overlay (`--no-pattern` leaves it out), and segmentation
+outlines are drawn where the run saved them (`--no-outlines`). Contrast is
+fixed per channel over the whole movie, so a real change in brightness
+stays visible. Frames are never cropped or rotated.
+
+Naming channels exports only those. `--split` writes one movie per
+channel (`<experiment>_<channel>.mp4`), `--scale` resizes, `--fps` sets
+the speed (10), and `--out` writes elsewhere. Movies are H.264 when
+`ffmpeg` is on the PATH or `imageio-ffmpeg` is installed. Otherwise
+OpenCV's encoder is used, which VLC plays but some Windows players do not.
+Movies can be made while a run is going, from the frames written so far.
 
 In the viewer, positions are an axis, not layers: each channel is one layer
 stacked over (position, t), so the layer list has one entry per channel
@@ -189,6 +318,57 @@ back on; **Normalize now** resets every channel once). The dock also shows
 the status line and the minimap, refreshed from `status.json` every second.
 Experiments with the same group name at different cadences get separate
 layers (`imaging@5/545`).
+
+## `pyclm pack`
+
+```bash
+uv run pyclm pack my_experiment E:/                 # -> E:/my_experiment/
+uv run pyclm pack --verify E:/my_experiment         # check a copy
+uv run pyclm pack --unpack E:/my_experiment D:/data # -> D:/data/my_experiment/
+```
+
+copies a finished run somewhere else, such as a USB drive, a network
+share or a cloud folder. Each top-level folder (each `.zarr` store) becomes
+one uncompressed `.zip`, so the copy is a few dozen large files instead of
+thousands of chunk files. Everything else is copied as it is, and
+`movies/` always stays loose so the movies can be watched where they land.
+It writes `manifest.json` (every original file, its size, and the archive
+that holds it), then checks the copy against it.
+
+It refuses a run whose `status.json` does not say done, or whose files
+changed in the last 10 minutes (the ImageJ export may still be writing);
+`--force` copies anyway. It skips `preview/` and the ImageJ exports, which
+duplicate the stores (`--keep-exports` copies them too). `--checksums`
+also hashes every file, which takes about twice as long. `--no-zip`
+copies file by file.
+
+`--verify` checks a copy, packed or not: missing files, wrong sizes, files
+not in the manifest, and, with `--checksums`, corrupted contents.
+`--unpack` checks a packed copy, unpacks it, and checks the result.
+Nothing is ever deleted: keep the original until the copy is verified where
+it landed.
+
+## `pyclm stitch`
+
+```bash
+uv run pyclm stitch my_experiment
+uv run pyclm stitch my_experiment --channel 545 --every-s 60
+uv run pyclm stitch my_experiment --orientation flip_ud
+```
+
+draws one overview of a run: each position's newest frame, placed where
+the stage was when it was taken (from the frames table), outlined and
+labeled. It writes `stitched/overview.png`, in stage coordinates: columns
+follow stage +x and rows follow stage +y. With `--every-s` it redraws until
+the run is done, which is a quick way to see a whole plate or dish fill in
+during a scout. It draws the first channel unless given `--channel`, and
+the longest side is 3000 pixels (`--max-px`).
+
+How the camera image sits on the stage depends on the microscope. If
+neighboring fields look mirrored or turned relative to each other, pass
+`--orientation` (`identity`, `flip_ud`, `flip_lr`, `rot90`, `rot180`,
+`rot270`, `transpose`). Two overlapping positions show which one is right;
+note it in your setup notes.
 
 ## Commands to a running experiment
 

@@ -1,7 +1,7 @@
 # Installation
 
 *A coding agent can walk you through this page with the pyclm-microscope-bringup skill; see
-[Using PyCLM skills with Claude Code](agent_skills.md).*
+[Using PyCLM with Claude Code](agent_skills.md).*
 
 PyCLM is published on PyPI as `closed-loop-microscopy`; the import name and
 the command are `pyclm`.
@@ -22,7 +22,7 @@ clone the repository; `uv sync` installs everything including the viewer and
 the test tools:
 
 ```bash
-git clone https://github.com/Harrison-Oatman/PyCLM.git
+git clone https://github.com/toettchlab/PyCLM.git
 cd PyCLM
 uv sync                      # add --extra cellpose for CellposeSAM
 ```

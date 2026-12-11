@@ -12,6 +12,56 @@
   the plate. On the Ti2-E (2026-12-11): 0.55 s per visit against 1.69 s, 0
   fallbacks in 72 test visits, a 270-tile scout and a 15 min run.
   `RealMicroscopeCore` gained `getAutoFocusOffset` and `getXYStageDevice`.
+## 1.2.0 — 2026-11-29 (detached runs, watch, run record)
+
+- **Removed:** the `gui` console command (use `pyclm gui`); the lab's own
+  `pyclm_config.toml` at the repository root, which a run started from a
+  clone's root picked up as its hardware config; the paper figure notebooks
+  in `figures/`; `docs/spikes/`.
+- **Claude Code plugin.** `claude plugin marketplace add toettchlab/PyCLM`,
+  then `claude plugin install pyclm@pyclm-plugins`: skills for a first day on
+  a new microscope, lab setup, design, running and session records, a lab
+  context template with start files for shared microscope PCs, and session
+  pages. See "Using PyCLM with Claude Code" in the documentation.
+- **`pyclm --version`** prints the installed version.
+- TOML files saved with a UTF-8 byte-order mark (Windows PowerShell 5.1's
+  `Set-Content -Encoding utf8`) are read instead of rejected as invalid.
+- **`pyclm preview`** no longer reports `stimulated: true` for an experiment
+  with `[stimulation] exposure = 0` (an unlit control); the run never lit it.
+  The design skill and `documentation/experiment_tomls.md` now say how to
+  make an unlit control, that `preview --t` counts timepoints, and how to dry
+  run with no microscope yet (the demo's config, `dry_run.yml` and TIFs).
+- **`pyclm run --detached`** checks the directory, then starts the run in a
+  process of its own and returns. Closing the terminal, ending its process
+  tree, or restarting the coding agent that started it no longer stops the
+  run. The run's console output goes to `detached.log` and its process id
+  and command to `detached.json`. On Windows the run leaves the terminal's
+  job object where the job allows it, and says so when it cannot.
+- **`pyclm watch <dir>`** follows a run from `status.json`, `log.log`,
+  `detached.json` and (with `--images`) the newest frames, and flags a
+  missing or stale status, a stopped process, lateness, failed
+  acquisitions, process errors, dropped frames, error lines in the log,
+  and brightness, saturation and focus changes. Each check is written to
+  `watch/flags.json` and `watch/flags_log.jsonl`. `--on-flag` runs a
+  command of the user's when something new is flagged (once per
+  `--quiet-min`), and `--then` runs a command once the run is done and its
+  files have settled. It is read-only on the run and never writes
+  `commands/`.
+- **`pyclm export <dir> --movies`** writes one MP4 preview movie per
+  experiment to `movies/`: channels side by side, the light pattern as a
+  cyan overlay, segmentation outlines, contrast fixed over the whole movie,
+  never cropped or rotated (`--split`, `--fps`, `--scale`, `--no-pattern`,
+  `--no-outlines`). From Python: `pyclm.io.movies.export_movies`.
+- **`pyclm pack <dir> <destination>`** copies a finished run as one
+  uncompressed zip per store plus the loose files, writes `manifest.json`
+  and verifies the copy. `--verify` checks a copy, `--unpack` unpacks and
+  checks one. It refuses an unfinished run unless forced, and skips
+  previews and the ImageJ exports unless `--keep-exports`.
+- **`pyclm stitch <dir>`** draws every experiment's newest frame where the
+  stage was (from the frames table) into `stitched/overview.png`, once or
+  every `--every-s` until the run is done; `--orientation` turns the frames
+  for microscopes whose camera is mirrored or rotated on the stage.
+
 - **More than one DMD per run** (docs/multi-slm-design.md). Each DMD
   beyond MicroManager's default SLM gets an `[slm.<label>]` table in
   `pyclm_config.toml`, keyed by its MicroManager device label, with its own
@@ -36,6 +86,33 @@
   `model = "cpsam"` keeps the previous one. The `cellpose` extra now needs
   `cellpose>=4.2.0`, the first release with `cpsam_v2` (the lock moves from
   4.1.1 to 4.2.1.1).
+
+- **`run_record.json` and one run at a time.** Every run now writes
+  `run_record.json` when it ends, however it ends: times with their UTC
+  offset, host and user (`PYCLM_PERSON` when set), the command, the PyCLM version and git commit,
+  SHA-256 of `pyclm_config.toml` and the Micro-Manager `.cfg`, per experiment
+  the methods and their arguments and how far it got, the outcome
+  (`finished`, `stopped`, `crashed` with the error), error and dropped-frame
+  counts, flags from `pyclm watch`, and the outputs with their sizes
+  (documentation/data_format.md, "The run record"). A run on the microscope
+  also holds a lock (`microscope.lock` in `%PROGRAMDATA%\pyclm` on Windows,
+  the temporary folder elsewhere, or `PYCLM_LOCK_DIR`), so a second
+  `pyclm run` or `--detached` launch on the same computer refuses to start
+  and names the run that holds it; a lock left by a crashed run is replaced.
+  Dry runs take no lock.
+
+- **Two pattern methods for frequency responses: `spectrum` and
+  `grid_pulses`.** `spectrum` switches the whole field on while a sum of
+  `n_freqs` sinusoids, with periods log-spaced from `period_min_min` to
+  `period_max_min` and phases drawn from `seed`, is above zero: about half
+  the time on, with power at every period, in one reproducible run.
+  `grid_pulses` cuts the field into an `n_side` x `n_side` grid and pulses
+  each square at its own period (evenly spaced from `period_min_min` to
+  `period_max_min`, placed by `layout_seed`), on for the first `duty` of
+  each period. Both count time from `start_min` and have method-zoo cards
+  that show their time course. `dose_grid` now takes a list for
+  `period_min` with `dose_mode = "duty"`, one period per block
+  (`grid_pulses` is that case, with the periods and layout filled in).
 
 - **A stimulation's pattern is chosen when the microscope reaches it.** The
   SLM buffer used to answer when the Manager scheduled the timepoint, and

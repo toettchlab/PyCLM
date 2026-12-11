@@ -1,6 +1,6 @@
 [project]
 name = "closed-loop-microscopy"
-version = "1.1.0"
+version = "1.2.0"
 description = "Closed-loop feedback control for optogenetic microscopy in Python"
 readme = "README.md"
 license = "MIT"
@@ -36,9 +36,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Harrison-Oatman/PyCLM"
+Homepage = "https://github.com/toettchlab/PyCLM"
 Documentation = "https://pyclm.readthedocs.io"
-Issues = "https://github.com/Harrison-Oatman/PyCLM/issues"
+Issues = "https://github.com/toettchlab/PyCLM/issues"
 
 # The lab's microscope: pymmcore must speak the same Micro-Manager device
 # interface as the installed device adapters. The Mightex Polygon DMD adapter
@@ -130,7 +130,6 @@ select = [
 [project.scripts]
 pyclm = "pyclm.__main__:main"
 convert_hdf5s = "pyclm.convert_hdf5s:main"
-gui = "pyclm.gui.gui_controller:main"
 
 
 [tool.uv.build-backend]

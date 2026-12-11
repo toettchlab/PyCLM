@@ -17,7 +17,7 @@ named below are under `documentation/`, `src/` and `tests/`. After a plain pip
 install, read the same pages on https://pyclm.readthedocs.io (for example
 `documentation/method_zoo.md` is
 https://pyclm.readthedocs.io/en/latest/method_zoo.html), and the source on
-https://github.com/Harrison-Oatman/PyCLM, or in the installed package
+https://github.com/toettchlab/PyCLM, or in the installed package
 (`python -c "import pyclm; print(pyclm.__file__)"`).
 
 ## The contract
