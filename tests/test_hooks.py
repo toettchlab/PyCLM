@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import pytest
+from helpers import short_pattern_wait
 
 from pyclm import cli
 from pyclm.hooks import HookFailed, run_hooks
@@ -86,6 +87,7 @@ def test_config_hooks_default_to_none():
 def demo(tmp_path, hooks_toml):
     target = tmp_path / "demo"
     assert cli.main(["new", str(target), "--demo"]) == 0
+    short_pattern_wait(target)
     (target / "schedule.toml").write_text(
         "[timing]\nsteps = 3\ninterval_seconds = 0.5\nsetup_time_seconds = 0.0\n"
         "time_between_positions = 0.05\n"

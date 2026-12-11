@@ -775,6 +775,13 @@ class PyclmConfig(Strict):
         ge=0,
         description="seconds to wait after the hardware reports ready, before each snap",
     )
+    slm_await_seconds: float = Field(
+        5.0,
+        gt=0,
+        description="seconds the microscope waits for an experiment's pattern at a "
+        "stimulation before it keeps that experiment's current pattern or shows a "
+        "blank one",
+    )
     reapply_config_groups: bool = Field(
         False,
         description="set every config group before every frame, as PyCLM did before "

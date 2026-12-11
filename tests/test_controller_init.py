@@ -67,6 +67,15 @@ def test_settle_time_reaches_microscope():
     assert controller.microscope.settle_time_s == 0.25
 
 
+def test_slm_await_reaches_microscope():
+    from pyclm.schema import PyclmConfig
+
+    fields = PyclmConfig.model_fields
+    assert fields["slm_await_seconds"].default == 5.0
+    controller = make_controller(slm_await_s=0.25)
+    assert controller.microscope.slm_await_s == 0.25
+
+
 def test_shared_config_groups_are_applied_before_the_pixel_size_is_read(tmp_path):
     """The objective decides the pixel size; whatever the scope was left at, the
     run's presets are in force when the camera is asked."""

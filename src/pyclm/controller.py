@@ -60,6 +60,7 @@ class Controller:
         position_mover: PositionMover | None = None,
         dry_image_source: Path | None = None,
         settle_time_s: float = 1.0,
+        slm_await_s: float = 5.0,
         storage_format: str = "ome-zarr",
         reapply_config_groups: bool = False,
         pattern_policy: str = "on_change",
@@ -93,6 +94,7 @@ class Controller:
             position_mover=position_mover,
             stop_event=self.stop_event,
             settle_time_s=settle_time_s,
+            slm_await_s=slm_await_s,
             reapply_config_groups=reapply_config_groups,
             # [acquisition] of pyclm_config.toml: settle, camera_capture, ...
             **(acquisition or {}),

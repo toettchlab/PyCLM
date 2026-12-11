@@ -244,6 +244,7 @@ def run_pyclm(
             position_mover=position_mover,
             dry_image_source=dry_image_source,
             settle_time_s=settle_time_s,
+            slm_await_s=config.slm_await_seconds,
             reapply_config_groups=config.reapply_config_groups,
             acquisition=config.acquisition.model_dump(),
             storage_format=storage_format,
