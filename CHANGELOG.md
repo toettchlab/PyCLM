@@ -10,8 +10,9 @@
   (`pyclm.gui.custom.layer`); `pyclm gui --snapshot out.png` saves the view
   without a window (`--whole-window` with the dock); `--position`, `--t`.
   `viewer.toml` names positions (list, minimap, on the image) and draws
-  wells as circles or squares on the minimap; it is read again when it
-  changes. Imaging channels are blended
+  wells as circles or squares on the minimap (`[view] flip_x` / `flip_y`
+  to match the plate; field names on hover when wells are drawn); it is
+  read again when it changes. Imaging channels are blended
   additively, one color per channel name when there are several, so a
   group with no frame at the viewed position no longer hides the others;
   auto-contrast uses the newest frame instead of the slice on screen.

@@ -347,10 +347,17 @@ y_um = -4490
 diameter_um = 5933
 note = "MEKi"          # optional, shown under the name
 shape = "circle"       # optional: "circle" (default) or "square"
+
+[view]                 # optional
+flip_x = true          # mirror left-right: on a stage whose x falls as the
+                       # column number rises, column 1 is drawn on the left
+flip_y = false         # mirror up-down (default: stage y grows downward)
+position_labels = false  # field names on the minimap; default: only without wells
 ```
 
-The name appears next to the label in the positions list, alone on the
-minimap, and at the top left of the image. The viewer reads the file again
+The name appears next to the label in the positions list and at the top
+left of the image. On the minimap, wells carry their names; field names show
+on hover (and as text when no wells are given, or with `position_labels`). The viewer reads the file again
 when it changes; a key it cannot read is named in the status bar.
 `--snapshot out.png --whole-window` saves the window with its dock, to
 check the minimap without showing a window.

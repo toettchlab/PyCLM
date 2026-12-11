@@ -210,11 +210,17 @@ app.close()
     '[positions]\n"b.00" = "D3 MEKi"\n'
     '[[wells]]\nname = "D3"\nx_um = 0\ny_um = 0\ndiameter_um = 500\n'
     '[[wells]]\nname = "bad"\nx_um = 1\n'
+    '[view]\nflip_x = true\n'
 )
 app.refresh()
 out["rows"] = [app.controls.list.item(k).text() for k in range(app.controls.list.count())]
 out["overlay"] = app.viewer.text_overlay.text
 out["wells"] = [w.name for w in app.overview.annotations.wells]
+mm = app.overview.minimap
+out["flip"] = [mm.transform().m11(), mm.transform().m22()]
+out["map_texts"] = sorted(
+    it.text() for it in mm.scene().items() if hasattr(it, "text") and callable(it.text)
+)
 out["toml_problem"] = "viewer.toml" in app.viewer.status and "bad" in app.viewer.status
 app.snapshot(d / "whole.png", position="b.00", whole_window=True)
 out["whole_shape"] = list(iio.imread(d / "whole.png").shape[:2])
@@ -240,5 +246,9 @@ def test_viewer_hooks_discovery_snapshot(two_positions):
     assert out["rows"] == ["a.00", "b.00  D3 MEKi"]
     assert out["overlay"] == "b.00  D3 MEKi"
     assert out["wells"] == ["D3"]
+    assert out["flip"][0] < 0 < out["flip"][1]  # mirrored left-right only
+    # with wells, the minimap names wells, not fields (fields on hover)
+    assert "D3" in out["map_texts"]
+    assert "D3 MEKi" not in out["map_texts"]
     assert out["toml_problem"]
     assert out["whole_shape"][1] > 1000  # the window with its dock, not the canvas

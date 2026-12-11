@@ -179,7 +179,10 @@ pyclm gui <dir> --snapshot view.png [--position <name>] [--t <timepoint>]
 When you build or start a run, write `<dir>/viewer.toml` from the
 design: a name for each position (well and condition, since labels are
 often numbers) and, when the plate map is known, each well as a circle in
-stage µm (documentation/command_line.md, "The live viewer"). Check it with
+stage µm (documentation/command_line.md, "The live viewer"). If stage x
+falls as the column number rises on this microscope, set `[view] flip_x =
+true` so the minimap reads like the plate (the lab context's microscope note
+says which). Check it with
 `--snapshot view.png --whole-window`. The open viewer picks up changes.
 
 When the person wants to see something the viewer does not show (a mask,

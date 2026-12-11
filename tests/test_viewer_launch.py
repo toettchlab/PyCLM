@@ -178,6 +178,7 @@ def test_annotations_parse_and_watch(tmp_path):
         '[[wells]]\nname = "E2"\nx_um = 10\n'
         '[[wells]]\nname = "F2"\nx_um = 1\ny_um = 1\ndiameter_um = 1\nshape = "hex"\n'
         "[plate]\nrows = 8\n"
+        "[view]\nflip_x = true\nposition_labels = true\nzoom = 2\n"
     )
     assert watched.poll()
     ann = watched.current
@@ -189,6 +190,11 @@ def test_annotations_parse_and_watch(tmp_path):
     assert "E2" in problems
     assert "F2" in problems
     assert "plate" in problems
+    assert "zoom" in problems
+    assert (ann.view.flip_x, ann.view.flip_y) == (True, False)
+    assert ann.show_position_labels  # asked for, although there are wells
+    assert not annotations.Annotations(wells=ann.wells).show_position_labels
+    assert annotations.Annotations().show_position_labels
 
     (tmp_path / annotations.ANNOTATIONS_NAME).write_text("not toml [")
     assert watched.poll()

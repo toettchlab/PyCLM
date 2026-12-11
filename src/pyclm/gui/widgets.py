@@ -245,6 +245,8 @@ class Minimap(QtWidgets.QGraphicsView):
             )
             item.setData(0, p.label)
             self._items[p.label] = item
+            if not self.annotations.show_position_labels:
+                continue  # many fields per well: names on hover only
             # the name alone when there is one: the minimap is small
             text = scene.addSimpleText(self.annotations.name_of(p.label) or p.label)
             text.setBrush(QtGui.QBrush(colour))
@@ -252,7 +254,10 @@ class Minimap(QtWidgets.QGraphicsView):
             text.setPos(p.x + marker, p.y + marker)
         # a scale bar: 1 mm or 100 µm depending on the span
         bar = 1000.0 if span > 3000 else 100.0
-        x0, y0 = min(xs), max(ys) + span * 0.08
+        view = self.annotations.view
+        # below the drawing on screen whichever way it is mirrored
+        x0 = max(xs) - bar if view.flip_x else min(xs)
+        y0 = min(ys) - span * 0.08 if view.flip_y else max(ys) + span * 0.08
         pen = QtGui.QPen(QtGui.QColor("#666666"))
         pen.setCosmetic(True)
         scene.addLine(x0, y0, x0 + bar, y0, pen)
@@ -277,10 +282,22 @@ class Minimap(QtWidgets.QGraphicsView):
             )
             text.setBrush(QtGui.QBrush(QtGui.QColor("#8a8a8a")))
             text.setFlag(QtWidgets.QGraphicsItem.ItemIgnoresTransformations)
-            text.setPos(w.x_um - r, w.y_um - r)
+            # centered above the well on screen, however the map is mirrored
+            top = w.y_um + r if self.annotations.view.flip_y else w.y_um - r
+            text.setPos(w.x_um, top)
+            box = text.boundingRect()
+            text.setTransform(
+                QtGui.QTransform.fromTranslate(-box.width() / 2, -box.height())
+            )
             text.setZValue(-1)
 
     def fit(self):
+        view = self.annotations.view
+        self.setTransform(
+            QtGui.QTransform.fromScale(
+                -1.0 if view.flip_x else 1.0, -1.0 if view.flip_y else 1.0
+            )
+        )
         rect = self._scene.itemsBoundingRect()
         if rect.isValid():
             self.fitInView(

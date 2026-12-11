@@ -24,6 +24,12 @@ down, together with the wells it calibrated, in ``<dir>/viewer.toml``::
     shape = "square"             # optional: "circle" (default) or "square"
     note = "MEKi"                # optional: shown under the well name
 
+    [view]                       # optional: how the minimap is drawn
+    flip_x = true                # mirror left-right (stage x runs against the plate)
+    flip_y = false               # mirror up-down (default: stage y grows downward)
+    position_labels = false      # names of fields on the minimap (default: only
+                                 # when no wells are given; hover shows them)
+
 The viewer shows a name next to its label in the positions list, on the
 minimap and on the image, and draws each well behind the positions. It
 reads the file again when it changes, so an agent can add names while the
@@ -54,10 +60,24 @@ class Well:
 
 
 @dataclass
+class View:
+    flip_x: bool = False
+    flip_y: bool = False
+    position_labels: bool | None = None  # None: only when there are no wells
+
+
+@dataclass
 class Annotations:
     names: dict[str, str] = field(default_factory=dict)
     wells: list[Well] = field(default_factory=list)
+    view: View = field(default_factory=View)
     problems: list[str] = field(default_factory=list)
+
+    @property
+    def show_position_labels(self) -> bool:
+        if self.view.position_labels is None:
+            return not self.wells
+        return self.view.position_labels
 
     def name_of(self, label: str) -> str:
         """The name given to a position label, or ''."""
@@ -102,7 +122,16 @@ def parse(data: dict) -> Annotations:
         except (KeyError, TypeError, ValueError, AttributeError) as e:
             what = w.get("name", k + 1) if isinstance(w, dict) else k + 1
             out.problems.append(f"well {what}: {type(e).__name__} {e}")
-    unknown = set(data) - {"positions", "wells"}
+    view = data.get("view", {})
+    if not isinstance(view, dict):
+        out.problems.append("[view] must be a table")
+        view = {}
+    for key, value in view.items():
+        if key in ("flip_x", "flip_y", "position_labels") and isinstance(value, bool):
+            setattr(out.view, key, value)
+        else:
+            out.problems.append(f"[view] {key} = {value!r}: not a known true/false key")
+    unknown = set(data) - {"positions", "wells", "view"}
     if unknown:
         out.problems.append(f"unknown keys {sorted(unknown)}")
     return out
