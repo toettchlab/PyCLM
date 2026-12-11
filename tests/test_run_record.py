@@ -82,10 +82,54 @@ def recorded_demo(tmp_path_factory):
     from pyclm.demo import create_demo
     from pyclm.run_pyclm import run_pyclm
 
+    import importlib
+
+    rp = importlib.import_module("pyclm.run_pyclm")
+
     demo = tmp_path_factory.mktemp("runs") / "demo"
-    create_demo(demo)
-    run_pyclm(demo, dry=True)
+    create_demo(demo)  # the demo's config asks for the ImageJ export
+    seen = {}
+
+    def fake_export(paths):
+        # the export comes last: the run is recorded (and the lock, on
+        # hardware, released in the same step) before it starts
+        seen["record_written"] = (demo / "run_record.json").exists()
+        seen["paths"] = list(paths)
+        return []
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(rp, "export_outputs", fake_export)
+        run_pyclm(demo, dry=True)
+    demo_seen[str(demo)] = seen
     return demo
+
+
+demo_seen: dict = {}
+
+
+def test_the_imagej_export_runs_after_the_run_is_recorded(recorded_demo):
+    seen = demo_seen[str(recorded_demo)]
+    assert seen["record_written"] is True
+    assert len(seen["paths"]) == 2
+
+
+def test_release_hardware_unloads_and_never_raises():
+    from pyclm.run_pyclm import release_hardware
+
+    calls = []
+
+    class Core:
+        def unloadAllDevices(self):
+            calls.append("unload")
+
+    class Broken:
+        def unloadAllDevices(self):
+            raise RuntimeError("adapter says no")
+
+    release_hardware(Core())
+    release_hardware(Broken())  # logged, not raised
+    release_hardware(object())  # no such method: nothing to do
+    assert calls == ["unload"]
 
 
 def test_a_finished_run_is_recorded(recorded_demo):

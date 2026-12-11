@@ -604,7 +604,10 @@ class OutputConfig(Strict):
         "is saved (imaging), or none",
     )
     export_imagej: bool = Field(
-        True, description="write ImageJ hyperstacks when the run ends"
+        False,
+        description="write ImageJ hyperstacks next to the data when the run ends, "
+        "after the microscope is free for the next run (off by default: the "
+        "stores hold the same frames, and `pyclm export` writes the stacks later)",
     )
 
 

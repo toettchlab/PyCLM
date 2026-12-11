@@ -177,6 +177,7 @@ def run_pyclm(
     started = now()
     record = {"config_path": config_path}
     error = None
+    to_export = []
     try:
         config = PyclmConfig.from_file(config_path)
         logger.info(f"loaded config from {config_path}")
@@ -304,9 +305,11 @@ def run_pyclm(
 
         c.run()
         record["outputs"] = c.outbox.writer.output_paths()
-
         if export_imagej:
-            export_outputs(c.outbox.writer.output_paths().values())
+            to_export = list(record["outputs"].values())
+        # the run is over: free the hardware before the lock goes, so the next
+        # run (a chain's `pyclm watch --then`) can load the devices at once
+        release_hardware(c.core)
     except BaseException as e:
         error = e
         raise
@@ -318,6 +321,23 @@ def run_pyclm(
         finally:
             if lock is not None:
                 lock.release()
+
+    # the ImageJ export reads the finished stores and can take minutes; it runs
+    # after the lock is released so it never holds up the next run
+    if to_export:
+        export_outputs(to_export)
+
+
+def release_hardware(core) -> None:
+    """Unload the Micro-Manager devices at the end of a run; failures are logged."""
+    unload = getattr(core, "unloadAllDevices", None)
+    if unload is None:
+        return
+    try:
+        unload()
+        logger.info("devices unloaded")
+    except Exception as e:
+        logger.warning(f"unloading the devices at the end of the run failed: {e}")
 
 
 def export_outputs(paths) -> list[Path]:

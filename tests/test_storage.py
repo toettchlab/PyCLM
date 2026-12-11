@@ -238,6 +238,14 @@ def test_export_imagej_from_zarr(tmp_path):
     meta = tifffile.TiffFile(path).imagej_metadata
     assert meta["finterval"] == 6.0  # every_t 2 x 3 s interval, in seconds
     assert meta["unit"] == "um"
+    # display metadata only: one channel at a time, ranges from the data
+    assert meta["mode"] == "color"
+    ranges = list(meta["Ranges"])
+    assert ranges[0] <= stack[:, 0].min()
+    assert ranges[1] >= 1
+    assert ranges[1] <= stack[:, 0].max() + 1  # raw: its own percentiles, not 0-5000
+    assert ranges[2:4] == [0, 3]  # labels: 0 to the largest id
+    assert ranges[4:6] == [0, 255]  # pattern values are 0-255
 
 
 # ------------------------------------------------------------- hdf5 v1 through the same reader
