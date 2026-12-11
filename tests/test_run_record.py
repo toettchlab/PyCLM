@@ -77,19 +77,8 @@ def test_detached_launch_refuses_while_locked(lock_dir, tmp_path):
 
 
 # ---------------------------------------------------------------- record
-@pytest.fixture(scope="module")
-def recorded_demo(tmp_path_factory):
-    from pyclm.demo import create_demo
-    from pyclm.run_pyclm import run_pyclm
-
-    demo = tmp_path_factory.mktemp("runs") / "demo"
-    create_demo(demo)
-    run_pyclm(demo, dry=True)
-    return demo
-
-
-def test_a_finished_run_is_recorded(recorded_demo):
-    record = json.loads((recorded_demo / "run_record.json").read_text())
+def test_a_finished_run_is_recorded(finished_demo):
+    record = json.loads((finished_demo / "run_record.json").read_text())
     assert record["outcome"] == "finished"
     assert record["error"] is None
     assert record["dry"] is True

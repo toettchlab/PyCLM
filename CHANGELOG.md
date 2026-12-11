@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **`slm_await_seconds` in `pyclm_config.toml`** (default 5.0, as before):
+  how long the microscope waits at a stimulation for the experiment's
+  pattern before it keeps the experiment's current one or shows a blank one.
+- **Faster test suite** (about 400 s to about 120 s): the dry-run tests no
+  longer sleep the 1 s default settle before each simulated frame, wait 0.5 s
+  instead of 5 s for a closed-loop pattern made before any image exists, and
+  run the demo on a short schedule, once for the tests that only read its
+  outputs.
+
 - **`[hooks]` in `pyclm_config.toml`.** `on_start` commands run before the
   microscope is loaded (a failure stops the run); `on_exit` commands run
   after its devices are released, however the run ended. For a rig's

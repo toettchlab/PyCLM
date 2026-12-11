@@ -76,6 +76,11 @@ position_mover = "pfs"
 # Default 1.0. Lower it on a fast, stable stage; it is paid once per acquisition.
 settle_time_seconds = 1.0
 
+# Optional. Seconds the microscope waits at a stimulation for the experiment's
+# pattern. Default 5.0. When none arrives in time, the experiment's current
+# pattern stays on the DMD, or a blank one if the DMD shows another experiment's.
+slm_await_seconds = 5.0
+
 # Optional. Default false: a config group already at the preset a frame needs
 # is not set again (each setConfig waits for the hardware, 30-170 ms even when
 # nothing moves). Set true to set every group before every frame, for a device

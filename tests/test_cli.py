@@ -5,6 +5,7 @@ run, `new` writes a template directory that `check` understands, and
 """
 
 import pytest
+from helpers import short_pattern_wait
 
 from pyclm import cli
 from pyclm.templates import TEMPLATES, create
@@ -155,7 +156,8 @@ def test_demo_runs_on_the_virtual_microscope(tmp_path, capsys):
     assert report.ok, report.text()
     assert "segmentation method 'threshold' from demo_methods.py" in report.text()
 
-    # a shorter schedule for the test
+    # a shorter schedule and pattern wait for the test
+    short_pattern_wait(target)
     (target / "schedule.toml").write_text(
         "[timing]\nsteps = 4\ninterval_seconds = 0.5\nsetup_time_seconds = 0.0\n"
         "time_between_positions = 0.05\n"

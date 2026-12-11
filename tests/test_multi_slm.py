@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import numpy as np
 import pytest
-from helpers import FakeImageSource
+from helpers import FakeImageSource, short_pattern_wait
 from pydantic import ValidationError
 
 from pyclm import cli
@@ -153,6 +153,7 @@ def demo(tmp_path, slm_table=SECOND_TOML, label="second"):
     """The ``pyclm new --demo`` directory with its bar experiment on a second SLM."""
     target = tmp_path / "demo"
     assert cli.main(["new", str(target), "--demo"]) == 0
+    short_pattern_wait(target)
     lines = (target / "bar.toml").read_text().splitlines()
     at = next(i for i, ln in enumerate(lines) if ln.strip().startswith("[stimulation]"))
     lines.insert(at + 1, f'slm = "{label}"')

@@ -17,18 +17,6 @@ from pyclm.pack import pack, unpack, verify
 from pyclm.stitch import ORIENTATIONS, Field, newest_fields, overview
 
 
-@pytest.fixture(scope="module")
-def finished_demo(tmp_path_factory):
-    from pyclm.demo import create_demo
-    from pyclm.run_pyclm import run_pyclm
-
-    demo = tmp_path_factory.mktemp("runs") / "demo"
-    create_demo(demo)
-    run_pyclm(demo, dry=True)
-    _age(demo)
-    return demo
-
-
 def _age(directory):
     """As if the run had ended an hour ago (pack waits for files to settle)."""
     old = time.time() - 3600
