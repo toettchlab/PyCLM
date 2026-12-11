@@ -399,16 +399,41 @@ def _check_slms(report: CheckReport, cfg_file: str, config, configs: dict, mm) -
             )
     used = {}
     for stem, cfg in configs.items():
-        label = cfg.stimulation.slm
-        if label is None:
+        labels = cfg.stimulation.slm
+        if labels is None:
             continue
-        used.setdefault(label, []).append(stem)
-        if config is not None and label not in tables:
-            known = ", ".join(sorted(tables)) or "none"
-            report.error(
+        labels = [labels] if isinstance(labels, str) else list(labels)
+        for label in labels:
+            used.setdefault(label, []).append(stem)
+            if config is not None and label not in tables:
+                known = ", ".join(sorted(tables)) or "none"
+                report.error(
+                    f"{stem}.toml",
+                    "[stimulation] slm",
+                    f"'{label}' has no [slm.{label}] table in {cfg_file} "
+                    f"(configured: {known})",
+                )
+        if len(labels) > 1:
+            shapes = {tables[lbl].slm_shape for lbl in labels if lbl in tables}
+            if len(shapes) > 1:
+                report.error(
+                    f"{stem}.toml",
+                    "[stimulation] slm",
+                    f"the DMDs {labels} have different shapes; an experiment on "
+                    "several DMDs needs DMDs of one shape",
+                )
+            if config is not None and config.output.format == "hdf5":
+                report.error(
+                    f"{stem}.toml",
+                    "[stimulation] slm",
+                    'several DMDs need [output] format = "ome-zarr"',
+                )
+            report.info(
                 f"{stem}.toml",
                 "[stimulation] slm",
-                f"'{label}' has no [slm.{label}] table in {cfg_file} (configured: {known})",
+                f"drives {len(labels)} DMDs at once ({', '.join(labels)}): the "
+                f"pattern method returns {len(labels)} planes, (n, H, W), in this "
+                "order",
             )
     for label, stems in sorted(used.items()):
         report.info(
@@ -734,6 +759,19 @@ def check_directory(
         report.info(
             list_name, "", f"{len(labels)} position(s): {', '.join(labels) or 'none'}"
         )
+        if (
+            config is not None
+            and config.acquisition.stimulation_timing == "hold"
+            and len(labels) > 1
+        ):
+            report.warning(
+                list_name,
+                "",
+                f'stimulation_timing = "hold" with {len(labels)} positions: the held '
+                "light goes off at every stage move and on again at the next "
+                "stimulation, so each field is lit only while the stage is on it. "
+                "For constant light, run one position per run",
+            )
     else:
         from .directories import dry_run_tifs
 
@@ -888,6 +926,39 @@ def check_directory(
                 f'stimulation_timing = "shutter", but {why}: its stimulations '
                 "are timed by the camera",
             )
+        stim_preset = cfg.stimulation.config_groups.get(cfg.channels.group)
+        if (
+            cfg.stimulation.exposure > 0
+            and stim_preset is not None
+            and stim_preset in cfg.channels.presets
+        ):
+            report.error(
+                file,
+                "[channels]",
+                f"imaging preset '{stim_preset}' is also the stimulation's "
+                f"{cfg.channels.group} preset: the plan tells channels apart by preset, "
+                "so these frames would merge into the stimulation; image under a "
+                "preset of another name (a copy of it in the .cfg)",
+            )
+        if (
+            config is not None
+            and config.acquisition.stimulation_timing == "hold"
+            and cfg.stimulation.exposure > 0
+        ):
+            if getattr(method, "_stim_requested", False):
+                report.error(
+                    file,
+                    "[pattern]",
+                    f"method '{cfg.pattern.method}' reads the stimulation frame, but "
+                    'with stimulation_timing = "hold" no stimulation frame is taken',
+                )
+            elif cfg.stimulation.save:
+                report.info(
+                    file,
+                    "[stimulation]",
+                    'stimulation_timing = "hold" takes no stimulation frames; '
+                    "set save = false (nothing would be saved)",
+                )
         if getattr(method, "_stim_requested", False):
             if getattr(method, "_stim_request_seg", False):
                 needs_default_seg = True

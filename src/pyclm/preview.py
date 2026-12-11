@@ -195,12 +195,16 @@ def _overlay(raw: np.ndarray, pattern: np.ndarray) -> np.ndarray:
     grey = np.clip((raw.astype(float) - lo) / max(hi - lo, 1e-6), 0, 1)
     rgb = np.stack([grey, grey, grey], axis=-1)
     pat = np.clip(np.asarray(pattern, dtype=float), 0, 1)
-    if pat.shape != grey.shape:
-        from skimage.transform import resize
+    # one plane per DMD for an experiment on several: cyan, red, yellow, ...
+    planes = list(pat) if pat.ndim == 3 else [pat]
+    colors = [(1, 2), (0,), (0, 1)]
+    for k, plane in enumerate(planes):
+        if plane.shape != grey.shape:
+            from skimage.transform import resize
 
-        pat = resize(pat, grey.shape, order=0, preserve_range=True)
-    rgb[..., 1] = np.maximum(rgb[..., 1], pat)
-    rgb[..., 2] = np.maximum(rgb[..., 2], pat)
+            plane = resize(plane, grey.shape, order=0, preserve_range=True)
+        for c in colors[k % len(colors)]:
+            rgb[..., c] = np.maximum(rgb[..., c], plane)
     return (rgb * 255).astype(np.uint8)
 
 
@@ -597,7 +601,10 @@ def preview(
     if config is not None:
         slm = SLMBuffer(AllQueues())
         # the experiment's own SLM ([stimulation] slm = "<label>"), else the default
-        own = config.slm_calibrations().get(getattr(exp, "slm", None))
+        exp_slm = getattr(exp, "slm", None)
+        multi = isinstance(exp_slm, list | tuple) and len(exp_slm) > 1
+        tables = config.slm_calibrations()
+        own = None if multi else tables.get(exp_slm)
         slm.initialize(
             config.slm_shape,
             config.affine,
@@ -608,6 +615,21 @@ def preview(
         scale = model.binning * source_binning
 
         def to_dmd(p: np.ndarray) -> np.ndarray:
+            if multi:
+                # one DMD image per DMD, in the order of [stimulation] slm
+                planes = SLMBuffer._split_planes(p, len(exp_slm), stem)
+                return np.stack(
+                    [
+                        slm.pattern_to_slm(
+                            plane,
+                            scale,
+                            calibration=tables.get(
+                                lbl, (config.slm_shape, config.affine)
+                            ),
+                        )
+                        for plane, lbl in zip(planes, exp_slm, strict=True)
+                    ]
+                )
             if geometry is not None:
                 # one DMD image per tile, stacked in tile order
                 return np.stack(

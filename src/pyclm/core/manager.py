@@ -115,6 +115,7 @@ class SLMBuffer(BaseProcess):
 
         self.slm_shape = None
         self.affine_transform = None
+        self.multi_slm: dict = {}
 
         self.initialized = False
 
@@ -133,6 +134,7 @@ class SLMBuffer(BaseProcess):
         roi=None,
         grids: dict | None = None,
         calibrations: dict | None = None,
+        multi_slm: dict | None = None,
     ):
         """
         :param roi: the camera ROI ``(x, y, width, height)`` in unbinned pixels
@@ -144,6 +146,10 @@ class SLMBuffer(BaseProcess):
             experiments whose pattern goes to another SLM than the default
             one (``slm = "<label>"`` in ``[stimulation]``); the others use
             ``shape`` and ``affine_transform``
+        :param multi_slm: ``{experiment: [(label, slm_shape, affine), ...]}`` for
+            the experiments that drive several DMDs at once (``slm`` a list):
+            their method returns one plane per DMD, and the pattern sent to the
+            microscope is a list of DMD images in that order
         """
         self.slm_shape = shape
         self.affine_transform = np.array(affine_transform)
@@ -157,6 +163,10 @@ class SLMBuffer(BaseProcess):
         assert affine_transform.shape == (2, 3), "Affine transform must be a 2x3 matrix"
         for name, (_, at) in self.calibrations.items():
             assert at.shape == (2, 3), f"{name}: affine transform must be a 2x3 matrix"
+        self.multi_slm = {
+            name: [(str(lbl), tuple(int(v) for v in s), np.array(a)) for lbl, s, a in p]
+            for name, p in (multi_slm or {}).items()
+        }
 
         # Initialize patterns for each experiment
         for name in experiment_names:
@@ -165,7 +175,16 @@ class SLMBuffer(BaseProcess):
             )  # Initialize a blank pattern
             # (pattern id, DMD image(s), camera-space uint8 pattern or None, DMD ids)
             geom = self.grids.get(name)
-            if geom is None:
+            planes = self.multi_slm.get(name)
+            if planes is not None:
+                self.slm_patterns[name] = (
+                    0,
+                    [np.zeros(shape, dtype=np.uint8) for _, shape, _ in planes],
+                    None,
+                    [f"0:{lbl}" for lbl, _, _ in planes],
+                    None,
+                )
+            elif geom is None:
                 self.slm_patterns[name] = (0, slm_pattern, None, None, None)
             else:
                 n = len(geom.tiles)
@@ -187,20 +206,24 @@ class SLMBuffer(BaseProcess):
         own = getattr(self, "calibrations", {}).get(experiment_name)
         return own if own is not None else (self.slm_shape, self.affine_transform)
 
-    def pattern_to_slm(self, pattern: np.ndarray, binning=1, experiment_name=None):
+    def pattern_to_slm(
+        self, pattern: np.ndarray, binning=1, experiment_name=None, calibration=None
+    ):
         """
         This function takes a pattern and applies the stored affine transformation
         :param pattern: np array of type float scaled from 0-1, in coordinates of camera
         :param binning: the camera binning the pattern is at
         :param experiment_name: the experiment the pattern belongs to; decides the
             SLM (shape and affine) when the experiment names its own
+        :param calibration: ``(slm_shape, affine)`` to use instead (one DMD of an
+            experiment on several)
         :return: at_slm_pattern: np array of type uint8, transformed to SLM coordinates
         """
         assert self.initialized, (
             "SLMBuffer must be initialized before converting patterns"
         )
 
-        shape, affine = self._calibration(experiment_name)
+        shape, affine = calibration or self._calibration(experiment_name)
         at = compose_affine(affine, self.roi_offset, binning)
 
         return warpAffine(
@@ -226,7 +249,18 @@ class SLMBuffer(BaseProcess):
         camera = np.round(np.clip(np.asarray(pattern, dtype=np.float32), 0, 1) * 255)
         camera = camera.astype(np.uint8)
         geom = self.grids.get(experiment_name)
-        if geom is None:
+        planes = self.multi_slm.get(experiment_name)
+        if planes is not None:
+            slm_pattern = [
+                self.pattern_to_slm(plane, data.binning, calibration=(shape, affine))
+                for plane, (_, shape, affine) in zip(
+                    self._split_planes(pattern, len(planes), experiment_name),
+                    planes,
+                    strict=True,
+                )
+            ]
+            dmd_ids = [f"{pattern_id}:{lbl}" for lbl, _, _ in planes]
+        elif geom is None:
             slm_pattern = self.pattern_to_slm(pattern, data.binning, experiment_name)
             dmd_ids = None
         else:
@@ -263,6 +297,28 @@ class SLMBuffer(BaseProcess):
             logger.warning(
                 f"Experiment name '{experiment_name}' not found in SLM patterns."
             )
+
+    @staticmethod
+    def _split_planes(pattern, n: int, experiment_name: str) -> list[np.ndarray]:
+        """
+        One camera-space plane per DMD from a method's ``(n, H, W)`` pattern.
+        A 2D pattern goes to every DMD; missing planes are dark.
+        """
+        pattern = np.asarray(pattern)
+        if pattern.ndim == 2:
+            logger.warning(
+                f"{experiment_name}: drives {n} DMDs but the method returned one "
+                "2D pattern; it goes to every DMD"
+            )
+            return [pattern] * n
+        planes = list(pattern[:n])
+        if len(planes) != n:
+            logger.warning(
+                f"{experiment_name}: drives {n} DMDs but the method returned "
+                f"{len(planes)} plane(s); the missing DMDs stay dark"
+            )
+            planes += [np.zeros_like(pattern[0])] * (n - len(planes))
+        return planes
 
     def handle_message(self, msg):
         """

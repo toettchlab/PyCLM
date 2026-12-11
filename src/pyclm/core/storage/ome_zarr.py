@@ -220,6 +220,9 @@ class OMEZarrWriter(FrameWriter):
         if pattern_policy not in PATTERN_POLICIES:
             raise ValueError(f"pattern_policy must be one of {PATTERN_POLICIES}")
         self.pattern_policy = pattern_policy
+        # {experiment: [(label, shape, affine)]} for experiments on several
+        # DMDs (set by the Controller); recorded as "slms" in the store
+        self.multi_slm: dict[str, list] = {}
         self.stores: dict[str, _ExperimentStore] = {}
         self.rows: list[dict] = []
         # track rows are converted to Arrow once, as they arrive: the table of
@@ -437,6 +440,13 @@ class OMEZarrWriter(FrameWriter):
                 "slm_shape": None if slm_shape is None else [int(v) for v in slm_shape],
                 "camera_roi": [int(v) for v in core.getROI()],
                 "grid": None if geometry is None else geometry.as_dict(),
+                # an experiment on several DMDs: each DMD's label, shape and
+                # affine, in plane order (DMD image ids are "<pattern>:<label>")
+                "slms": [
+                    {"label": lbl, "slm_shape": list(shape), "affine_transform": a}
+                    for lbl, shape, a in self.multi_slm.get(exp_name, [])
+                ]
+                or None,
                 "pattern_policy": self.pattern_policy,
                 "routing": self.routing,
                 "groups": {
@@ -715,6 +725,18 @@ class OMEZarrWriter(FrameWriter):
             else:
                 cam = np.asarray(data.camera_pattern, dtype=np.uint8)
                 arr = store.camera_array
+                if arr.shape[0] == 0 and arr.ndim != cam.ndim + 1:
+                    # an experiment on several DMDs: (n, H, W) per pattern
+                    grp = store.root["patterns/camera"]
+                    del grp["0"]
+                    arr = store.camera_array = grp.create_array(
+                        "0",
+                        shape=(0, *cam.shape),
+                        chunks=(1, *cam.shape),
+                        dtype="uint8",
+                        compressors=_compressor(),
+                        fill_value=0,
+                    )
                 if arr.shape[0] == 0 and tuple(arr.shape[1:]) != cam.shape:
                     arr.resize((0, *cam.shape))
                 camera_index = self._append(arr, cam)
