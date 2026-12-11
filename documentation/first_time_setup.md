@@ -68,7 +68,10 @@ focus_device = "ZDrive"
 
 # Optional. How the stage moves to a position: "basic" (default; XY then Z),
 # "pfs" (Nikon Perfect Focus: move, apply the position's PFS offset, wait for
-# the lock), or "package.module:ClassName" for your own PositionMover.
+# the lock), "pfs_keep" (as "pfs", but while the lock holds at the same offset
+# only XY moves and the lock is waited for; faster), or
+# "package.module:ClassName" for your own PositionMover. `pyclm timing <dir>`
+# measures a visit with the configured mover.
 # `pyclm run` reads this; a mover passed to run_pyclm() in code takes precedence.
 position_mover = "pfs"
 
@@ -131,7 +134,7 @@ format = "ome-zarr"          # "ome-zarr" (default) or "hdf5" (PyCLM's original 
 pattern_policy = "on_change" # ome-zarr only: store each distinct pattern once ("on_change"),
                              # only at timepoints with a saved imaging frame ("imaging"),
                              # or not at all ("none"); stored in camera and DMD coordinates
-export_imagej = true         # write ImageJ hyperstacks next to the data when the run finishes
+export_imagej = false        # true: write ImageJ hyperstacks next to the data after the run
 
 # Optional. More SLMs (DMDs) than MicroManager's default one: a table per device,
 # named by its MicroManager device label, with its own calibration. An experiment
@@ -150,7 +153,7 @@ image per acquisition cadence so channels imaged every N timepoints never show
 blank frames, segmentation as NGFF labels, DMD patterns stored once per
 distinct pattern, and a `frames.parquet`/`frames.csv` table of every frame and
 stimulation event. Whichever format is used, `pyclm.io.open(path)` reads it
-and `pyclm export` (or the automatic export) produces ImageJ stacks. See
+and `pyclm export` (or, with `export_imagej = true`, the run itself) produces ImageJ stacks. See
 [Data format and export](data_format.md) for the full description.
 
 With `stimulation_timing = "shutter"` the light is on for the exposure
@@ -327,7 +330,7 @@ PyCLM needs to know how to move to an imaging position on your hardware. Three c
 Name it in `pyclm_config.toml`; this is what `pyclm run` uses:
 
 ```toml
-position_mover = "pfs"     # or "basic" (the default)
+position_mover = "pfs"     # or "pfs_keep", or "basic" (the default)
 ```
 
 `pyclm check` prints the mover it resolved to. In code, a mover instance
@@ -565,7 +568,7 @@ experiment_dir/
 ├── feedback_ctrl.pos1.hdf5        # or feedback_ctrl.pos1.zarr/ with format = "ome-zarr"
 ├── feedback_ctrl.pos2.hdf5
 ├── open_loop.pos1.hdf5
-├── feedback_ctrl.pos1_imaging.tif # ImageJ hyperstacks, exported when the run ends
+├── feedback_ctrl.pos1_imaging.tif # ImageJ hyperstacks, with export_imagej = true or pyclm export
 ├── frames.parquet / frames.csv    # (ome-zarr) one row per frame and stimulation event
 ├── plan.useq.yaml                 # the acquisition plan PyCLM derived from your files
 └── log.log

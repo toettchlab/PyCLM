@@ -15,7 +15,7 @@ always need one:
 | Moment | What the page shows | When |
 |---|---|---|
 | **Design** | one tile per condition: the pattern on a sample image (`pyclm preview`), its label and dose; the light program as a time strip; the `pyclm check` result | before asking for approval of a design |
-| **Positions** | the scout or stitched overview (`pyclm stitch`) with the picked fields outlined and numbered, colored by condition; one line on how they were picked | before asking for approval of positions |
+| **Positions** | the scout with the proposed fields outlined and numbered (`pyclm pick` writes `picks/picks.png`; or `pyclm stitch` with your own outlines), colored by condition once assigned; the pick rules in one line, and any well that came up short | before asking for approval of positions |
 | **Running** | status (timepoint of total, end time in local time, flags); the live analysis figure first; the newest frame of every position as a contact sheet | when a run starts, and at each check |
 
 Build other pages whenever they help: a proposal for the next run with the

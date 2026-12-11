@@ -31,6 +31,27 @@ With an older PyCLM:
   `status.json` and `log.log` in the directory, not its printed output.
   Tell them that closing that terminal stops the run.
 
+## The first run of a project
+
+A project's first run on this scope asks two questions that later runs do
+not. Ask each once, write the answer in the project pointer
+(`pyclm_project.md`, "Choices"), and from then on say which answer a run
+uses instead of asking again.
+
+- **ImageJ stacks.** "Should runs in this project also write ImageJ TIFF
+  stacks when they end? The default is no: the OME-Zarr stores hold the
+  same frames, and `pyclm export <dir>` writes the stacks later from any
+  finished run." If yes, set `[output] export_imagej = true` in the
+  project's copy of `pyclm_config.toml`. The stacks are written after the
+  run has freed the microscope, so they never hold up the next run.
+- **Imaging light on the tool.** Only if the person chooses a scout or
+  field pick (both optional, see "Fields"), before the first one:
+  "Scouting images the sample with <channels, exposure, light source>.
+  Some light-sensitive tools are activated by imaging light. Is that a
+  concern for these cells, and if so, which channel and how short an
+  exposure is safe?" Name the actual channels and exposures. If the
+  person is unsure, scout with the dimmest channel that shows the cells.
+
 ## 0. A plan made ahead of time
 
 People often design on their own computer and run on the scope later. A
@@ -108,9 +129,21 @@ Micro-Manager should be opened. The GUI and PyCLM cannot hold the
 hardware together, so never open it while a run is going, and close
 nothing the person has open.
 
-**Fields.** Scouting around a focused position with no light, then
-picking fields on the Positions page (`pyclm-session-pages`), is the
-default. A scout is an ordinary run; nothing needs inventing:
+**Fields.** Scouting is an offer, never a required step. Ask how the
+person wants to choose fields, and make clear that a scout is optional:
+"How should we choose positions? I can scout a grid around the well
+center and propose fields (this images the sample first), or use
+positions you give me, for example a couple of random fields or the
+spot you already have in focus." If the person already has positions,
+or wants a few fields placed by hand or at random, take them as given
+(write them with `pyclm.directories.write_position_list`) and go to
+step 6. On an oil (or water) immersion objective, offer to keep all of
+a run's positions in one well: crossing between wells drags the oil
+and can cost the focus lock, and staying in one well keeps visits short. Say which wells or conditions that rules out, and let the person
+choose.
+
+When the person wants a scout, it is an ordinary run; nothing needs
+inventing:
 
 1. A directory with one imaging-only experiment (`[stimulation] exposure
    = 0`), `steps = 1`, and a grid of positions around the well center:
@@ -123,8 +156,23 @@ default. A scout is an ordinary run; nothing needs inventing:
    known (`pyclm-microscope-bringup`, "Camera to stage"; `RIG.md`). If it
    is not, say so, pass `--orientation` from `RIG.md`, and do not guess
    it from a sparse scout.
-4. Picked tiles keep their grid stage positions, so a pick needs no
+4. `pyclm pick <scout> --n <well>=<n> ... --channel <channel>` proposes
+   fields: it blurs one channel of the scout (no segmentation), keeps tiles
+   covered by tissue (`--min-confluence`, 0.9), prefers tiles of typical,
+   even density, and keeps fields `--min-gap-um` (300) apart. It writes
+   `picks/picks.png` (the stitched scout, picks outlined and numbered,
+   sparse tiles dimmed), `picks.csv` and `tiles.csv`. Put `picks.png` on
+   the Positions page (`pyclm-session-pages`) and ask the person to confirm
+   or change the picks. When a well comes up short, say how many and offer
+   choices (the person adds picks, the rules change, or fewer fields); never
+   relax the rules yourself.
+5. Picked tiles keep their grid stage positions, so a pick needs no
    conversion. Write them as the experiment's `PositionList.pos`.
+6. With the positions written, `pyclm timing <dir>` visits each one with
+   the configured mover, with no light, and records how long a visit takes.
+   `pyclm check` then adds that time to its timing budget and prints how
+   full the busiest timepoint is. Run it before proposing how many fields
+   fit in the interval, and again after a change of mover or objective.
 
 ## 1. Before light goes on cells
 
@@ -141,6 +189,14 @@ for:
 If the lab context has a microscope note, read its "Check at session
 start" list out first; a known fault (a light source not firing, a stage
 error) changes the plan.
+
+If the microscope note says the camera cannot see the stimulation light
+(an emission filter blocks it), or this is the first session of the day
+after a fault, confirm the light reaches the sample: `pyclm pulse <dir>
+--experiment <name> --position <unused field>` fires whole-field then bar
+pulses through the DMD while the person watches at the eyepiece (or the
+camera images a fluorescent slide). Pick a position no experiment uses.
+Tell the person it is about to start and ask what they saw.
 
 Then rehearse on the virtual microscope if nobody has yet. A dry run
 takes as long as the real one and writes into the directory, so rehearse
@@ -229,6 +285,23 @@ going unless the person decides otherwise. The image thresholds are
 starting points: a pattern that dims or brightens the field on purpose
 trips them, and saying so once is enough.
 
+### When a run falls behind
+
+`late` flags that keep growing mean the run cannot keep its interval. What
+may be dropped is the researcher's decision, made before the run: ask for
+an order of experiments that may be stopped (and which never may, such as
+unlit controls) when the design is approved, and write it in the session
+notes. With that order, start beside the watcher:
+
+```bash
+pyclm lag <dir> --order <exp> <exp> ...          # report only
+pyclm lag <dir> --order <exp> <exp> ... --act    # only if the lab's rule and the person allow it
+```
+
+It stops one experiment at a time, only while the lag keeps growing over
+several intervals, and logs each decision to `watch/lag.jsonl`. Without
+an approved order, report the flag and keep the run going.
+
 ## 4. Pause, change, stop
 
 Runs are steered through command files, which the run polls between
@@ -271,5 +344,10 @@ pyclm watch <dir_1> --images --then "pyclm run <dir_2> --detached"
 - Tell the person: timepoints acquired of planned, any flags, where the
   data are.
 - Offer a preview movie: `pyclm export <dir> --movies` (one MP4 per
-  experiment, the light pattern as a cyan overlay, never cropped).
+  experiment, the light pattern as a cyan overlay, never cropped). Movies
+  are 8-bit with a contrast stretch: for looking, not measuring.
+- ImageJ stacks only if the project chose them (above); otherwise offer
+  `pyclm export <dir>` when someone wants to open the data in Fiji. The
+  stacks hold the raw counts; colors and display ranges are display
+  settings only.
 - At the end of the session, use `pyclm-close-session`.

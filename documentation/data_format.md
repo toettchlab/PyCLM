@@ -8,7 +8,7 @@ formats are available, selected in `pyclm_config.toml`:
 [output]
 format = "ome-zarr"          # "ome-zarr" (default) or "hdf5"
 pattern_policy = "on_change" # ome-zarr only: "on_change", "imaging", or "none"
-export_imagej = true         # write ImageJ hyperstacks when the run ends
+export_imagej = false        # true: write ImageJ hyperstacks after the run ends
 ```
 
 | | `ome-zarr` (format 3) | `hdf5` (format 1) |
@@ -339,8 +339,20 @@ pixel size set for ImageJ, and channels in this order:
 4. the DMD pattern in force at each frame, warped into camera coordinates,
    cyan LUT (only if the affine transform is known).
 
-**Automatically.** With `export_imagej = true` (the default) the stacks are
-written into the experiment directory when the run ends.
+**What is raw and what is display.** The pixel values are written as stored:
+camera counts as uint16, label and track ids. The pattern channel is not raw:
+it is the DMD image warped back into camera pixels and averaged over the
+binning, values 0 to 255. The file also carries display settings, which
+change nothing on disk: it opens one channel at a time ("color" mode), raw
+channels gray with a display range from their own 0.1st to 99.9th
+percentiles, label and track channels from 0 to their largest id, and the
+pattern from 0 to 255. Fiji's *Apply LUT* or a conversion to RGB would bake a
+display range into the pixels.
+
+**Automatically.** With `export_imagej = true` (default `false`) the stacks
+are written into the experiment directory when the run ends, after the run
+has released the microscope lock and unloaded the devices, so a chained run
+can start while they are written.
 
 **From the command line**, for a finished directory in either format:
 

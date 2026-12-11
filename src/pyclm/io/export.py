@@ -3,6 +3,14 @@ Export PyCLM experiments to ImageJ hyperstacks: one TIFF per cadence group,
 channels = raw channels, then segmentation labels (if any), then tracked
 labels (if any), then the DMD pattern warped into camera space (if the
 affine transform is known).
+
+Pixel values are written as stored (uint16 camera counts, label ids). What
+the file adds is display metadata only: the stack opens one channel at a
+time ("color" mode, not an overlay), raw channels gray with a display range
+from their own 0.1st to 99.9th percentiles, label and track channels with a
+range of 0 to their largest id, and the pattern 0 to 255. Fiji's "Apply LUT"
+or an RGB conversion would bake a display range into the pixels; nothing
+here does.
 """
 
 from __future__ import annotations
@@ -195,6 +203,23 @@ def pattern_overlay(exp, group, shape: tuple[int, int], t: int) -> np.ndarray | 
     )
 
 
+def raw_display_range(planes: np.ndarray, low: float = 0.1, high: float = 99.9):
+    """Display range of a raw channel: percentiles of a sample of its pixels."""
+    v = np.asarray(planes).ravel()
+    if v.size == 0:
+        return [0, 1]
+    step = max(1, v.size // 2_000_000)
+    lo, hi = np.percentile(v[::step], [low, high])
+    lo, hi = int(np.floor(lo)), int(np.ceil(hi))
+    return [lo, hi if hi > lo else lo + 1]
+
+
+def label_display_range(planes: np.ndarray):
+    """Display range of a label channel: 0 to its largest id."""
+    top = int(np.asarray(planes).max(initial=0))
+    return [0, max(top, 1)]
+
+
 def export_group(
     exp: ExperimentData,
     group: GroupData,
@@ -258,21 +283,30 @@ def export_group(
         frames.append(np.stack(planes))
 
     stack = np.stack(frames)  # (T, C, Y, X)
-    luts = [GRAY] * len(group.channels)
-    ranges = [0, 5000] * len(group.channels)
+    n = len(group.channels)
+    luts = [GRAY] * n
+    ranges = []
+    for c in range(n):
+        ranges += raw_display_range(stack[:, c])
+    k_plane = n
     for k, _name in enumerate(label_names):
-        luts += [LABEL_LUTS[k % len(LABEL_LUTS)]] * len(group.channels)
-        ranges += [0, 1] * len(group.channels)
+        luts += [LABEL_LUTS[k % len(LABEL_LUTS)]] * n
+        for c in range(n):
+            ranges += label_display_range(stack[:, k_plane + c])
+        k_plane += n
     if use_tracks:
-        luts += [MAGENTA] * len(group.channels)
-        ranges += [0, 1] * len(group.channels)
+        luts += [MAGENTA] * n
+        for c in range(n):
+            ranges += label_display_range(stack[:, k_plane + c])
+        k_plane += n
     if use_pattern:
         luts.append(CYAN)
-        ranges += [0, 1000]
+        ranges += [0, 255]
 
     metadata = {
         "axes": "TCYX",
-        "mode": "composite",
+        # one channel at a time; "composite" would overlay every channel on opening
+        "mode": "color",
         "LUTs": luts,
         "Ranges": ranges,
     }

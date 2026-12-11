@@ -5,6 +5,10 @@ The ``pyclm`` command.
 
     pyclm run <dir> [--config FILE] [--dry] [--gui | --detached [--wait-s S]] [--no-check | --force]
     pyclm watch <dir> [--every-s S] [--once] [--images] [--on-flag CMD] [--then CMD]
+    pyclm lag <dir> --order EXP [EXP ...] [--act] [--threshold-s S] [--rounds N]
+    pyclm timing <dir> [--rounds N] [--config FILE] [--dry]
+    pyclm pulse <dir> [--experiment NAME] [--position NAME] [--count N] [--ms MS] [--dry]
+    pyclm pick <scout dir> --n WELL=N [WELL=N ...] [--channel C] [--min-gap-um UM]
     pyclm check <dir> [--config FILE] [--mm-config FILE] [--dry] [--fix]
     pyclm preview <dir> <experiment> (--image FILE | --snap) [--config FILE] [--out DIR] [--t N | --t A:B[:STEP]]
     pyclm export <dir> [channels ...] [--config FILE] [--movies [--fps N] [--scale X] [--split]]
@@ -33,6 +37,10 @@ COMMANDS = (
     "gui",
     "new",
     "watch",
+    "lag",
+    "timing",
+    "pulse",
+    "pick",
     "pack",
     "stitch",
 )
@@ -222,6 +230,110 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_watch)
 
     p = sub.add_parser(
+        "lag",
+        help="stop experiments, in an approved order, while a run keeps falling behind",
+    )
+    p.add_argument("directory")
+    p.add_argument(
+        "--order",
+        nargs="+",
+        required=True,
+        help="experiments that may be stopped, first named first; no others are",
+    )
+    p.add_argument(
+        "--act",
+        action="store_true",
+        help="write the stop commands; without it, only report what it would do",
+    )
+    p.add_argument(
+        "--threshold-s",
+        type=float,
+        default=120.0,
+        help="act only above this lag (default 120 s)",
+    )
+    p.add_argument(
+        "--rounds",
+        type=int,
+        default=3,
+        help="and only if the lag grew over this many rounds (default 3)",
+    )
+    p.add_argument(
+        "--round-s",
+        type=float,
+        default=None,
+        help="length of a round (default: the schedule's interval)",
+    )
+    p.add_argument("--poll-s", type=float, default=30.0, help="status reads (30 s)")
+    p.add_argument(
+        "--cooldown",
+        type=int,
+        default=2,
+        help="rounds to wait after a stop before another (default 2)",
+    )
+    p.set_defaults(func=cmd_lag)
+
+    p = sub.add_parser(
+        "timing",
+        help="time a visit to each position with the configured mover (no light)",
+    )
+    p.add_argument("directory")
+    p.add_argument("--rounds", type=int, default=2, help="visits per position (2)")
+    p.add_argument("--config", default=None, help="pyclm_config.toml")
+    p.add_argument("--dry", action="store_true", help="on the virtual microscope")
+    p.set_defaults(func=cmd_timing)
+
+    p = sub.add_parser(
+        "pulse",
+        help="light pulses through the DMD at one position, to watch by eye",
+    )
+    p.add_argument("directory")
+    p.add_argument("--experiment", default=None, help="whose stimulation presets")
+    p.add_argument("--position", default=None, help="where (default: the experiment's)")
+    p.add_argument("--count", type=int, default=5, help="pulses of each image (5)")
+    p.add_argument("--ms", type=float, default=500.0, help="pulse length (500 ms)")
+    p.add_argument("--gap-s", type=float, default=3.0, help="between pulses (3 s)")
+    p.add_argument(
+        "--settle-s",
+        type=float,
+        default=1.0,
+        help="wait after a new DMD image before the first pulse (1 s)",
+    )
+    p.add_argument("--config", default=None, help="pyclm_config.toml")
+    p.add_argument("--dry", action="store_true", help="on the virtual microscope")
+    p.set_defaults(func=cmd_pulse)
+
+    p = sub.add_parser(
+        "pick",
+        help="propose fields from a scout: confluent, evenly dense, apart",
+    )
+    p.add_argument("directory", help="the scout run's directory")
+    p.add_argument(
+        "--n",
+        nargs="+",
+        required=True,
+        metavar="WELL=N",
+        help="fields wanted per well (positions are named <well>.<anything>)",
+    )
+    p.add_argument(
+        "--channel", default=None, help="the channel to blur (default: first)"
+    )
+    p.add_argument(
+        "--min-gap-um",
+        type=float,
+        default=300.0,
+        help="least edge-to-edge distance between picked fields (300 um)",
+    )
+    p.add_argument(
+        "--min-confluence",
+        type=float,
+        default=0.9,
+        help="least fraction of a field covered by tissue (0.9)",
+    )
+    p.add_argument("--orientation", default="identity", help="as for pyclm stitch")
+    p.add_argument("--out", default=None, help="folder (default: <dir>/picks)")
+    p.set_defaults(func=cmd_pick)
+
+    p = sub.add_parser(
         "pack", help="copy a finished run as a few zip files, with a checked manifest"
     )
     p.add_argument("directory", help="the run, or the copy with --verify / --unpack")
@@ -396,6 +508,77 @@ def cmd_watch(args) -> int:
         out=Path(args.out) if args.out else None,
     )
     return watch(Path(args.directory), settings, once=args.once)
+
+
+def cmd_lag(args) -> int:
+    from .lag import LagSettings, run_lag
+
+    settings = LagSettings(
+        order=list(args.order),
+        act=args.act,
+        threshold_s=args.threshold_s,
+        rounds=args.rounds,
+        round_s=args.round_s,
+        poll_s=args.poll_s,
+        cooldown=args.cooldown,
+    )
+    return run_lag(Path(args.directory), settings)
+
+
+def cmd_timing(args) -> int:
+    from .lock import RunLocked
+    from .scope_tools import time_visits
+
+    try:
+        time_visits(Path(args.directory), args.config, args.rounds, args.dry)
+    except RunLocked as e:
+        print(f"error: {e}")
+        return 1
+    return 0
+
+
+def cmd_pulse(args) -> int:
+    from .lock import RunLocked
+    from .scope_tools import light_pulses
+
+    try:
+        light_pulses(
+            Path(args.directory),
+            experiment=args.experiment,
+            position=args.position,
+            config_path=args.config,
+            count=args.count,
+            ms=args.ms,
+            gap_s=args.gap_s,
+            settle_s=args.settle_s,
+            dry=args.dry,
+        )
+    except RunLocked as e:
+        print(f"error: {e}")
+        return 1
+    return 0
+
+
+def cmd_pick(args) -> int:
+    from .pick import pick
+
+    wanted = {}
+    for item in args.n:
+        well, _, n = item.partition("=")
+        if not n.isdigit():
+            print(f"error: --n takes WELL=N, not {item!r}")
+            return 2
+        wanted[well] = int(n)
+    result = pick(
+        Path(args.directory),
+        wanted,
+        channel=args.channel,
+        min_gap_um=args.min_gap_um,
+        min_confluence=args.min_confluence,
+        orientation=args.orientation,
+        out=Path(args.out) if args.out else None,
+    )
+    return 0 if not result["short"] else 1
 
 
 def cmd_check(args) -> int:

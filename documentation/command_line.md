@@ -1,6 +1,6 @@
 # The `pyclm` command
 
-One command with nine subcommands covers a run from the first file to the
+One command with thirteen subcommands covers a run from the first file to the
 exported stacks:
 
 ```
@@ -11,6 +11,10 @@ pyclm preview <dir> <experiment> --image frame.tif
 pyclm run <dir> [--dry] [--gui] check it, then run it
 pyclm run <dir> --detached      check it, then run it in its own process
 pyclm watch <dir>               follow a run and flag what needs a person
+pyclm lag <dir> --order ...     stop experiments, in an approved order, while a run keeps falling behind
+pyclm timing <dir>              time a visit to each position (no light), for the timing budget
+pyclm pulse <dir>               light pulses through the DMD, to watch by eye
+pyclm pick <scout> --n W=N ...  propose fields from a scout: confluent, evenly dense, apart
 pyclm export <dir> [channels]   write ImageJ hyperstacks for finished outputs
 pyclm export <dir> --movies     write an MP4 preview movie per position
 pyclm pack <dir> <destination>  copy a finished run as a few zip files, checked
@@ -277,6 +281,67 @@ message, a sound). `--then COMMAND` waits until the run says it is done and
 its files have stopped changing for 30 s, runs the command, and exits with
 its exit code; use it to start the next run or an export overnight.
 
+## `pyclm lag`
+
+```bash
+uv run pyclm lag my_experiment --order bar.05 bar.12 bar.03          # report only
+uv run pyclm lag my_experiment --order bar.05 bar.12 bar.03 --act    # write the stops
+```
+
+keeps a run that keeps falling behind on time by stopping experiments one at
+a time with the `stop_experiment` command. Unlike `pyclm watch`, it changes
+the run, so it is opt-in twice: without `--act` it only reports what it would
+do, and only experiments named in `--order` can be stopped, first named
+first. It acts when the lag (the largest `lateness_s` in `status.json` among
+experiments still running) is over `--threshold-s` (120 s) and grew over each
+of the last `--rounds` (3) rounds of one interval; after a stop it waits for
+the run to apply it, then `--cooldown` (2) rounds. A large but steady lag is
+left alone. Decisions go to `watch/lag.jsonl`. Which experiments may be
+stopped, and which never (unlit controls, say), is decided with the design.
+
+## `pyclm timing` and `pyclm pulse`
+
+```bash
+uv run pyclm timing my_experiment               # 2 rounds over every position
+uv run pyclm pulse my_experiment --experiment bar --position spare.00
+```
+
+`pyclm timing` visits the directory's positions in run order with the
+configured `position_mover`, with no light and no images, and writes
+`timing/visits.csv` and `timing/visits.json` (median and 90th percentile
+visit, and the busiest timepoint's estimated share of the interval). `pyclm
+check` adds the measured median visit to its timing budget whenever
+`timing/visits.json` is in the directory. Without it, the budget counts only
+exposures and settle times.
+
+`pyclm pulse` goes to one position, applies the experiment's stimulation
+presets, and opens the shutter for `--ms` (500) with the DMD showing first the
+whole field, then bars, `--count` (5) times each, `--gap-s` (3) apart, waiting
+`--settle-s` (1) after each new DMD image. Nothing is imaged; the DMD is
+blanked at the end. It is the check for rigs whose camera cannot see the
+stimulation light: a person watches at the eyepiece. Use a position no
+experiment needs. Both commands take the microscope lock; `--dry` runs them
+on the virtual microscope.
+
+## `pyclm pick`
+
+```bash
+uv run pyclm pick my_scout --n B7=6 B8=6 C7=6 --channel 545
+```
+
+proposes fields from a scout: an imaging-only run over a grid of tiles
+named `<well>.<anything>`. For every tile it takes the newest frame of one
+channel, with no segmentation, and scores its confluence (the fraction
+covered by tissue after a 5 µm blur, above the well's camera floor plus
+0.3 of the way to its median tile), its density relative to the well's
+median tile, and its unevenness over a 4 × 4 grid of blocks. Tiles under
+`--min-confluence` (0.9) are left out; the rest are picked best first
+(typical and even density), at least `--min-gap-um` (300) apart edge to
+edge. A well with too few tiles is reported short, never filled by relaxing
+the rules. It writes `picks/picks.png` (the stitched scout, picks outlined
+and numbered, sparse tiles dimmed), `picks.csv`, `picks.json` and
+`tiles.csv`. The picks are proposals for a person to confirm.
+
 ## `pyclm export` and `pyclm gui`
 
 ```bash
@@ -285,7 +350,9 @@ uv run pyclm export my_experiment 545 stim # only these channels or groups
 uv run pyclm gui my_experiment
 ```
 
-See [Data format](data_format.md) for what the export contains.
+See [Data format](data_format.md) for what the export contains. Runs do not
+write the stacks unless `[output] export_imagej = true`; then they are
+written after the run has released the microscope.
 
 ### Preview movies: `--movies`
 

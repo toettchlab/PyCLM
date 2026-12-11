@@ -182,12 +182,18 @@ Every field is documented in `documentation/first_time_setup.md`, §3.
 - `position_mover`:
   - `"basic"`: XY then Z, no focus lock. Start here on any rig.
   - `"pfs"`: Nikon Perfect Focus only.
+  - `"pfs_keep"`: Nikon Perfect Focus, faster: while the lock holds at the
+    position's offset it moves only XY and waits for the lock, falling back
+    to the full `"pfs"` visit after 3 s. On a Ti2 it cut a visit from
+    about 1.7 s to 0.55 s. Try it once `"pfs"` works, and compare with
+    `pyclm timing <dir>` (§5).
   - `"module:Class"`: any other focus lock. Write a `PositionMover`
     subclass as in `documentation/first_time_setup.md`, §4, and test it
     on one position before a long run.
 - `focus_device`: the Micro-Manager Z device, if it is not `ZDrive`.
 - `[output]`: `format` (`ome-zarr`, or `hdf5`), `pattern_policy`,
-  `export_imagej`.
+  `export_imagej` (off by default; with the plugin, each project decides
+  on its first run).
 
 **Check:** `pyclm check` reads the config with no errors and prints the
 mover it resolved to.
@@ -206,10 +212,30 @@ mover it resolved to.
 3. A `bar` experiment. The bar must move in +y for positive `speed_um_per_min`
    in the viewer (`pyclm run <dir> --gui`).
 
+**If the camera cannot see the stimulation light.** On many rigs the
+emission filter of the imaging path blocks the stimulation wavelength, so
+the stimulation frame in step 2 is dark even when the light reaches the
+sample. Do not read a dark frame as a wrong affine or a slow DMD until
+this is ruled out. Check the light another way:
+
+- `pyclm pulse <dir> --experiment <name>` fires whole-field, then bar,
+  pulses through the DMD (shutter-timed, nothing imaged) while a person
+  watches at the eyepiece; or
+- image a fluorescent slide (a highlighter-coated slide) with a filter set
+  that passes the stimulation light, which also checks the affine.
+
+Write down (in `RIG.md` or the microscope note) which check works on this
+rig, so later sessions do not repeat the camera check.
+
 ## 5. Focus
 
 With `position_mover = "basic"`, check that the sample stays in focus
 over a few positions and an hour, before trusting a long run.
+
+`pyclm timing <dir>` visits a directory's positions with the configured
+mover (no light, no images) and writes the median visit time; `pyclm
+check` adds it to the timing budget. Run it on a new rig, after changing
+the mover, and before deciding how many positions fit in an interval.
 
 With `position_mover = "pfs"`:
 
