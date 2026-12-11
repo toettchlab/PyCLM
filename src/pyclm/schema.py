@@ -712,7 +712,9 @@ class PyclmConfig(Strict):
     position_mover: str = Field(
         "basic",
         description='how the stage moves to a position: "basic" (XY then Z), "pfs" '
-        "(Nikon Perfect Focus: move, apply the PFS offset, wait for the lock), or "
+        "(Nikon Perfect Focus: move, apply the PFS offset, wait for the lock), "
+        '"pfs_keep" (as "pfs", but while the lock holds at the same offset only XY '
+        "moves and the lock is awaited; falls back to \"pfs\"), or "
         '"package.module:ClassName" for a custom PositionMover subclass',
     )
     settle_time_seconds: float = Field(

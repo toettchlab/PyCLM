@@ -32,7 +32,17 @@ Fixes and changes from the first PyCLM setup outside the Toettcher lab
   for the DMD calibration, writing a new `.cfg` when asked, a scout recipe
   in `pyclm-run`, plate-map and focus questions once per session, and
   closing the first day through its last run.
-
+- **`position_mover = "pfs_keep"`**: a Nikon PFS mover that leaves a running
+  lock alone. When focus maintenance is locked at the position's offset, a
+  visit is an XY move and a wait for the lock: no z moves, no offset write, no
+  repeated "On" (a z move with the PFS on drops the lock, so the PFS display
+  flickered off and on at every field). If the PFS is off, at another offset,
+  or not locked again within 3 s, the visit falls back to the full `"pfs"`
+  move. The locked z is still returned, so stored z positions keep following
+  the plate. On the Ti2-E (2026-12-11): 0.55 s per visit against 1.69 s, 0
+  fallbacks in 72 test visits, a 270-tile scout and a 15 min run.
+  `RealMicroscopeCore` gained `getAutoFocusOffset` and `getXYStageDevice`.
+  
 ## 1.2.0 — 2026-11-29 (detached runs, watch, run record)
 
 - **Removed:** the `gui` console command (use `pyclm gui`); the lab's own

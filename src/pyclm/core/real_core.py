@@ -204,6 +204,12 @@ class RealMicroscopeCore(MicroscopeCoreInterface):
     def setAutoFocusOffset(self, offset: float) -> None:
         self._core.setAutoFocusOffset(offset)
 
+    def getAutoFocusOffset(self) -> float:
+        return float(self._core.getAutoFocusOffset())
+
+    def getXYStageDevice(self) -> str:
+        return self._core.getXYStageDevice()
+
     # Synchronization
     def waitForSystem(self) -> None:
         self._core.waitForSystem()

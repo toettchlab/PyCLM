@@ -298,6 +298,12 @@ class SimulatedMicroscopeCore(MicroscopeCoreInterface):
     def setXYPosition(self, x: float, y: float) -> None:
         self._x, self._y = float(x), float(y)
 
+    def getAutoFocusOffset(self) -> float:
+        return float(self._autofocus_offset)
+
+    def getXYStageDevice(self) -> str:
+        return "XYStage"
+
     def setAutoFocusOffset(self, offset: float) -> None:
         self._autofocus_offset = float(offset)
         if self.getProperty("PFS", "FocusMaintenance") == "On":
