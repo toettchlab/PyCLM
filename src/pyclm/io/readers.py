@@ -1,7 +1,7 @@
 """
-Read PyCLM output in any format it has written: the original HDF5 layout
-(format 1) and OME-Zarr (format 2). One API for the GUI, the exporter, and
-analysis code.
+Read PyCLM output in any format it has written: OME-Zarr (format 2) and the
+original HDF5 layout (format 1, written before 1.3.0 and now read-only). One
+API for the GUI, the exporter, and analysis code.
 
     exp = pyclm.io.open("bar10.pos1.zarr")     # or "bar10.pos1.hdf5"
     g = exp.groups["imaging"]                   # a cadence group
@@ -420,6 +420,7 @@ class ZarrExperiment(ExperimentData):
 
 
 # ============================================================ HDF5 (format 1)
+# Written by PyCLM before 1.3.0; kept so old runs can still be read and exported.
 class _HDF5Group(GroupData):
     """One channel of the v1 layout, presented as a single-channel group."""
 
@@ -581,9 +582,13 @@ def open(path) -> ExperimentData:
     )
 
 
-def find_experiments(directory) -> list[Path]:
-    """All experiment outputs in a directory, newest layout first."""
+def find_experiments(directory, hdf5: bool = True) -> list[Path]:
+    """
+    All experiment outputs in a directory, newest layout first. ``hdf5=False``
+    leaves out format-1 files (PyCLM before 1.3.0), which are read but no
+    longer written.
+    """
     directory = Path(directory)
     zarrs = sorted(p for p in directory.glob("*.zarr") if (p / ".zattrs").exists())
-    h5s = sorted(directory.glob("*.hdf5"))
+    h5s = sorted(directory.glob("*.hdf5")) if hdf5 else []
     return zarrs + h5s

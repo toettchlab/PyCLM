@@ -10,9 +10,9 @@ slm_shape_w =  912
 focus_device = "ZDrive"
 settle_time_seconds = 1.0
 
-# Output format: "hdf5" (PyCLM format 1, one SWMR file per experiment) or
-# "ome-zarr" (format 2, one OME-NGFF store per experiment; opens in Fiji/napari/zarr)
+# Output format: "ome-zarr" (format 2, one OME-NGFF store per experiment; opens in
+# Fiji/napari/zarr). PyCLM 1.3.0 no longer writes HDF5 (format 1); pyclm.io still reads it.
 [output]
 format = "ome-zarr"
-pattern_policy = "on_change"   # DMD patterns stored: on_change | all | none (ome-zarr only)
+pattern_policy = "on_change"   # DMD patterns stored: on_change | imaging | none
 export_imagej = true           # write ImageJ hyperstacks next to the data when the run ends

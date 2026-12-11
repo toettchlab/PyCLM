@@ -1,8 +1,8 @@
 """
 Live napari viewer for a running (or finished) PyCLM experiment directory.
 
-Reads every output through ``pyclm.io`` so it works for both the HDF5 (format 1)
-and OME-Zarr (format 2) layouts.
+Reads OME-Zarr (format 2) outputs through ``pyclm.io``. Since 1.3.0 the viewer
+does not open HDF5 (format 1) runs; ``pyclm export`` still reads them.
 
 Positions are an axis, not layers: every channel of a cadence group is one
 layer whose data is stacked over (position, t, y, x), so the layer list has
@@ -68,6 +68,19 @@ def _parse_src(s: str) -> tuple[str, str]:
         )
     path, layer = s.rsplit(":", 1)
     return path.strip().strip('"'), layer.strip()
+
+
+HDF5_SUFFIXES = (".hdf5", ".h5")
+
+
+def _open_output(path) -> pyclm_io.ExperimentData:
+    """Open an output for the viewer, which shows OME-Zarr stores only."""
+    if Path(path).suffix in HDF5_SUFFIXES:
+        raise ValueError(
+            f"{path}: the viewer does not open HDF5 runs (PyCLM 1.3.0); "
+            "pyclm export still reads them"
+        )
+    return pyclm_io.open(path)
 
 
 def _resolve_layer(exp: pyclm_io.ExperimentData, layer: str) -> tuple[str, str] | None:
@@ -212,7 +225,7 @@ class LiveExperiment:
     def __init__(self, stacks: Stacks, path: str, layers: list[str], index: int):
         self.stacks = stacks
         self.index = index
-        self.exp = pyclm_io.open(path)
+        self.exp = _open_output(path)
         self.requested = [_resolve_layer(self.exp, k) for k in layers]
         self.requested = [r for r in self.requested if r is not None]
         self.gkeys: dict[str, str] = {}
@@ -408,7 +421,7 @@ class ViewerApp:
         names = {}
         for path in paths:
             try:
-                with pyclm_io.open(path) as exp:
+                with _open_output(path) as exp:
                     names[path] = exp.name
             except Exception:
                 names[path] = Path(path).stem
@@ -536,10 +549,19 @@ def main(argv: list[str] | None = None) -> int:
             specs = _load_layers_file(layers_file)
         else:
             specs = []
-            for out in pyclm_io.find_experiments(experiment_dir):
-                with pyclm_io.open(out) as exp:
+            for out in pyclm_io.find_experiments(experiment_dir, hdf5=False):
+                with _open_output(out) as exp:
                     for gname, g in exp.groups.items():
                         specs += [(str(out), f"{gname}/{c}") for c in g.channels]
+    hdf5 = sorted(
+        {str(path) for path, _ in specs if Path(path).suffix in HDF5_SUFFIXES}
+    )
+    if hdf5:
+        raise SystemExit(
+            "the viewer does not open HDF5 runs (PyCLM 1.3.0): "
+            + ", ".join(hdf5)
+            + "; pyclm export still reads them"
+        )
     if not specs:
         raise SystemExit(f"no experiment outputs found in {experiment_dir}")
 

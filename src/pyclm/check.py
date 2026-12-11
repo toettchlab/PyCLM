@@ -165,13 +165,6 @@ def _check_grids(report, list_name, positions, config, directory, pixel_size_um)
                 pixel_size_um = dry.pixel_size_um * dry.binning
         except Exception:
             pixel_size_um = None
-    if config is not None and config.output.format == "hdf5":
-        report.error(
-            CONFIG_NAME,
-            "[output] format",
-            f"grid positions ({', '.join(g.label for g in grids)}) need "
-            'format = "ome-zarr"',
-        )
     for g in grids:
         info = g.grid
         col_um, row_um = info["pitch_um"]

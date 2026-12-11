@@ -1,4 +1,3 @@
-# ruff: noqa: B023
 """
 Dry-run integration tests.
 
@@ -14,10 +13,8 @@ Tests cover:
 """
 
 import shutil
-from dataclasses import dataclass
 from pathlib import Path
 
-import h5py
 import numpy as np
 import pytest
 
@@ -37,13 +34,11 @@ XML_POSITION_COUNT = 2
 POS_POSITION_COUNT = 2
 
 # ---------------------------------------------------------------------------
-# Expected dataset structure (derived from test resources)
+# Expected output (derived from test resources)
 #
 # test_schedule.toml  : steps=4, so t = 0, 1, 2, 3
-# bar*.toml imaging   : every_t=2, save=true  → 2 channel datasets (t=0, t=2)
-# bar*.toml stim      : every_t=1, save=false → 4 DMD datasets (all steps)
-#
-# Timepoint key format: f"{t:05d}" → "0000", "0001", …  (space-padded)
+# bar*.toml imaging   : every_t=2, save=true  → 2 imaging frames (t=0, t=2)
+# bar*.toml stim      : every_t=1, save=false → a DMD pattern at every step
 #
 # Camera source: 800x800 px → stored shape (800, 800) uint16
 # SLM shape from pyclm_config.toml : slm_shape_h=1140, slm_shape_w=912
@@ -54,56 +49,8 @@ _IMAGING_EVERY_T = 2
 _STIM_EVERY_T = 1
 # Simulated camera returns the TIF dimensions; test TIFs are 800x800.
 _CAMERA_SHAPE = (800, 800)
-# Shape of datasets that are pre-allocated but never written (shape stays (0,0)).
-_EMPTY_SHAPE = (0, 0)
-
-
-@dataclass(frozen=True)
-class _Spec:
-    shape: tuple
-    dtype: np.dtype
-
-
-def _t_key(t: int) -> str:
-    """Replicates the manager's f'{t:05d}' zero-padded format."""
-    return f"{t:05d}"
-
-
-# Build the canonical dataset map every output file must contain.
-#
-# Per-timepoint structure (from manager.py pre-allocation):
-#   stim_aq/data  — written when stim.save=true  → shape _CAMERA_SHAPE
-#   stim_aq/seg   — pre-allocated but never filled (no seg method) → (0, 0)
-#   stim_aq/dmd
-#   channel_*/data — written at imaging channel every_t            → shape _CAMERA_SHAPE
-#   channel_*/seg  — pre-allocated but never filled                → (0, 0)
-#
-# Plus one top-level scalar: current_t_index.
-EXPECTED_DATASETS: dict[str, _Spec] = {
-    "current_t_index": _Spec(shape=(), dtype=np.dtype("int32")),
-}
-
 _SLM_SHAPE = (1140, 912)
 
-for _t in range(_STEPS):
-    _k = _t_key(_t)
-    if _t % _STIM_EVERY_T == 0:
-        EXPECTED_DATASETS[f"{_k}/stim_aq/data"] = _Spec(
-            shape=_CAMERA_SHAPE, dtype=np.dtype("uint16")
-        )
-        EXPECTED_DATASETS[f"{_k}/stim_aq/seg"] = _Spec(
-            shape=_EMPTY_SHAPE, dtype=np.dtype("uint16")
-        )
-        EXPECTED_DATASETS[f"{_k}/stim_aq/dmd"] = _Spec(
-            shape=_SLM_SHAPE, dtype=np.dtype("uint8")
-        )
-    if _t % _IMAGING_EVERY_T == 0:
-        EXPECTED_DATASETS[f"{_k}/channel_545/data"] = _Spec(
-            shape=_CAMERA_SHAPE, dtype=np.dtype("uint16")
-        )
-        EXPECTED_DATASETS[f"{_k}/channel_545/seg"] = _Spec(
-            shape=_EMPTY_SHAPE, dtype=np.dtype("uint16")
-        )
 
 # ---------------------------------------------------------------------------
 # Common TOML/schedule files copied into every experiment directory
@@ -198,47 +145,33 @@ def tif_name_experiment_dir(tmp_path) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def assert_hdf5_content(experiment_dir: Path, expected_file_count: int) -> None:
+def assert_zarr_content(experiment_dir: Path, expected_store_count: int) -> None:
     """
-    Assert that *expected_file_count* HDF5 files exist in *experiment_dir* and
-    that each file contains exactly the datasets described by EXPECTED_DATASETS,
-    with the correct shapes and dtypes.
+    Assert that *expected_store_count* OME-Zarr stores exist in *experiment_dir*
+    and that each holds the planned imaging frames and DMD patterns.
     """
-    hdf5_files = sorted(experiment_dir.glob("*.hdf5"))
-    assert len(hdf5_files) == expected_file_count, (
-        f"Expected {expected_file_count} HDF5 file(s), found {len(hdf5_files)}: "
-        + ", ".join(f.name for f in hdf5_files)
+    import pyclm.io as pio
+
+    stores = sorted(p for p in experiment_dir.glob("*.zarr") if p.is_dir())
+    assert len(stores) == expected_store_count, (
+        f"Expected {expected_store_count} store(s), found {len(stores)}: "
+        + ", ".join(p.name for p in stores)
     )
-
-    for fp in hdf5_files:
-        with h5py.File(fp, "r") as f:
-            actual: dict[str, h5py.Dataset] = {}
-
-            def collect_dsets(name, obj):
-                if isinstance(obj, h5py.Dataset):
-                    actual[name] = obj
-
-            f.visititems(collect_dsets)
-
-            assert len(actual) == len(EXPECTED_DATASETS), (
-                f"{fp.name}: expected {len(EXPECTED_DATASETS)} datasets, "
-                f"got {len(actual)}.\n"
-                f"  Expected: {sorted(EXPECTED_DATASETS)}\n"
-                f"  Actual  : {sorted(actual)}"
-            )
-
-            for key, spec in EXPECTED_DATASETS.items():
-                assert key in actual, (
-                    f"{fp.name}: missing dataset '{key}'.\n"
-                    f"  Present datasets: {sorted(actual)}"
-                )
-                dset = actual[key]
-                assert dset.shape == spec.shape, (
-                    f"{fp.name}['{key}']: expected shape {spec.shape}, got {dset.shape}"
-                )
-                assert dset.dtype == spec.dtype, (
-                    f"{fp.name}['{key}']: expected dtype {spec.dtype}, got {dset.dtype}"
-                )
+    assert not list(experiment_dir.glob("*.hdf5"))
+    for store in stores:
+        with pio.open(store) as exp:
+            g = exp.groups["imaging"]
+            assert g.every_t == _IMAGING_EVERY_T
+            assert g.acquired() == list(range(_STEPS // _IMAGING_EVERY_T))
+            for i in g.acquired():
+                frame = g.frame(i, "545")
+                assert frame.shape == _CAMERA_SHAPE
+                assert frame.dtype == np.uint16
+            assert exp.current_t == _STEPS - 1
+            for t in range(0, _STEPS, _STIM_EVERY_T):
+                pattern = exp.pattern_at(t)
+                assert pattern.shape == _SLM_SHAPE
+                assert pattern.dtype == np.uint8
 
 
 # ---------------------------------------------------------------------------
@@ -256,7 +189,7 @@ def test_dry_run_xml_pfs(xml_experiment_dir, image_source):
         dry_image_source=image_source,
         dry=True,
     )
-    assert_hdf5_content(xml_experiment_dir, XML_POSITION_COUNT)
+    assert_zarr_content(xml_experiment_dir, XML_POSITION_COUNT)
 
 
 def test_dry_run_pos_pfs(pos_experiment_dir, image_source):
@@ -270,7 +203,7 @@ def test_dry_run_pos_pfs(pos_experiment_dir, image_source):
         dry_image_source=image_source,
         dry=True,
     )
-    assert_hdf5_content(pos_experiment_dir, POS_POSITION_COUNT)
+    assert_zarr_content(pos_experiment_dir, POS_POSITION_COUNT)
 
 
 def test_dry_run_pos_basic(pos_experiment_dir, image_source):
@@ -285,7 +218,7 @@ def test_dry_run_pos_basic(pos_experiment_dir, image_source):
         dry_image_source=image_source,
         dry=True,
     )
-    assert_hdf5_content(pos_experiment_dir, POS_POSITION_COUNT)
+    assert_zarr_content(pos_experiment_dir, POS_POSITION_COUNT)
 
 
 # ---------------------------------------------------------------------------
@@ -297,10 +230,10 @@ def test_dry_run_yml(yml_experiment_dir):
     """
     dry_run.yml auto-discovery: no explicit image source or position list.
     The yml maps bar10.00 → mdck_fast_bar.tif and bar025.00 → mdck_slow_bar.tif.
-    Expected output: bar10.00.hdf5 and bar025.00.hdf5.
+    Expected output: bar10.00.zarr and bar025.00.zarr.
     """
     run_pyclm(yml_experiment_dir, dry=True)
-    assert_hdf5_content(yml_experiment_dir, 2)
+    assert_zarr_content(yml_experiment_dir, 2)
 
 
 def test_dry_run_ome_zarr(yml_experiment_dir):
@@ -308,10 +241,6 @@ def test_dry_run_ome_zarr(yml_experiment_dir):
     Same run as test_dry_run_yml with [output] format = "ome-zarr": two zarr
     stores, no HDF5, the plan embedded, and ImageJ stacks exported at the end.
     """
-    config = yml_experiment_dir / "pyclm_config.toml"
-    config.write_text(
-        config.read_text().replace('format = "hdf5"', 'format = "ome-zarr"')
-    )
     run_pyclm(yml_experiment_dir, dry=True)
 
     import pyclm.io as pio
@@ -344,10 +273,10 @@ def test_dry_run_tif_names(tif_name_experiment_dir):
     TIF-filename fallback: no position list or dry_run.yml present.
     bar10.00.tif → position bar10.00 → bar10.toml,
     bar025.00.tif → position bar025.00 → bar025.toml.
-    Expected output: bar10.00.hdf5 and bar025.00.hdf5.
+    Expected output: bar10.00.zarr and bar025.00.zarr.
     """
     run_pyclm(tif_name_experiment_dir, dry=True)
-    assert_hdf5_content(tif_name_experiment_dir, 2)
+    assert_zarr_content(tif_name_experiment_dir, 2)
 
 
 def test_dry_run_tracking_ome_zarr(yml_experiment_dir):
@@ -381,10 +310,6 @@ def test_dry_run_tracking_ome_zarr(yml_experiment_dir):
             assert tracks is not None
             return (tracks.labels > 0).astype(np.float32)
 
-    config = yml_experiment_dir / "pyclm_config.toml"
-    config.write_text(
-        config.read_text().replace('format = "hdf5"', 'format = "ome-zarr"')
-    )
     for name in ("bar10", "bar025"):
         toml = yml_experiment_dir / f"{name}.toml"
         text = toml.read_text()
@@ -459,10 +384,6 @@ def test_dry_run_named_segmentations_ome_zarr(yml_experiment_dir):
             both &= context.regions("545", "bright").labels > 0
             return both.astype(np.float32)
 
-    config = yml_experiment_dir / "pyclm_config.toml"
-    config.write_text(
-        config.read_text().replace('format = "hdf5"', 'format = "ome-zarr"')
-    )
     for name in ("bar10", "bar025"):
         toml = yml_experiment_dir / f"{name}.toml"
         text = toml.read_text()
@@ -528,10 +449,6 @@ def test_dry_run_settings_requests_ome_zarr(yml_experiment_dir):
             )
             return np.ones(self.pattern_shape, np.float32)
 
-    config = yml_experiment_dir / "pyclm_config.toml"
-    config.write_text(
-        config.read_text().replace('format = "hdf5"', 'format = "ome-zarr"')
-    )
     for name in ("bar10", "bar025"):
         toml = yml_experiment_dir / f"{name}.toml"
         text = toml.read_text()
@@ -589,10 +506,6 @@ def test_dry_run_pixel_size_and_binning(yml_experiment_dir):
 
     yml = yml_experiment_dir / "dry_run.yml"
     yml.write_text("pixel_size_um: 1.333\nbinning: 4\n" + yml.read_text())
-    config = yml_experiment_dir / "pyclm_config.toml"
-    config.write_text(
-        config.read_text().replace('format = "hdf5"', 'format = "ome-zarr"')
-    )
 
     _schedule, source = dry_schedule_from_directory(yml_experiment_dir)
     assert source.pixel_size_um == 1.333
@@ -671,10 +584,6 @@ def test_dry_run_ignores_exported_hyperstacks(tif_name_experiment_dir):
 def test_dry_run_stimulation_last(yml_experiment_dir):
     """[stimulation] order = "last": the run completes and every imaging
     frame of a timepoint is taken before that timepoint's stimulation."""
-    config = yml_experiment_dir / "pyclm_config.toml"
-    config.write_text(
-        config.read_text().replace('format = "hdf5"', 'format = "ome-zarr"')
-    )
     for toml in yml_experiment_dir.glob("bar*.toml"):
         toml.write_text(
             toml.read_text().replace(

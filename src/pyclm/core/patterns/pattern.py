@@ -7,7 +7,6 @@ from typing import ClassVar, NamedTuple
 from uuid import UUID
 
 import numpy as np
-from h5py import File
 from natsort import natsorted
 
 from ..datatypes import AcquisitionData, SegmentationData

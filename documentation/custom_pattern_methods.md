@@ -331,8 +331,7 @@ and the reporter channel for the cells; the measurement is the same.
 A named segmentation runs only when a pattern method (or tracking) asks for
 it, at the cadence it is asked for, exactly like the default one. Its
 labels are stored as `labels/<name>` next to the default
-`labels/segmentation` (OME-Zarr only; the HDF5 format keeps the default one
-and warns once about the rest). To track the nuclei, set
+`labels/segmentation`. To track the nuclei, set
 `segmentation = "nuclei"` in `[tracking]`. Both segmentations of a channel
 come from the same camera frame, so they line up pixel for pixel.
 

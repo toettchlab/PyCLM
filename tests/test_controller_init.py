@@ -21,21 +21,12 @@ def make_controller(**kwargs):
     )
 
 
-@pytest.mark.parametrize(
-    ("storage_format", "suffix"), [("ome-zarr", ".zarr"), ("hdf5", ".hdf5")]
-)
-def test_existing_output_is_rejected_before_models_load(
-    tmp_path, storage_format, suffix
-):
-    controller = make_controller(storage_format=storage_format)
+def test_existing_output_is_rejected_before_models_load(tmp_path):
+    controller = make_controller()
     schedule = make_schedule([make_experiment("exp.00")])
-    existing = tmp_path / f"exp.00{suffix}"
-    if suffix == ".zarr":
-        existing.mkdir()
-    else:
-        existing.write_bytes(b"")
+    (tmp_path / "exp.00.zarr").mkdir()
 
-    with pytest.raises(FileExistsError, match=rf"exp\.00\{suffix}"):
+    with pytest.raises(FileExistsError, match=r"exp\.00\.zarr"):
         controller.initialize(schedule, (8, 8), IDENTITY, tmp_path)
 
     assert controller.pattern.models == {}

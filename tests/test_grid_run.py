@@ -191,7 +191,7 @@ def test_zarr_writer_stores_stitched_frames_and_one_dmd_image_per_tile(tmp_path)
 
 
 # ------------------------------------------------------------------ check
-def test_check_describes_grids_and_refuses_hdf5(tmp_path):
+def test_check_describes_grids(tmp_path):
     for name in ("bar10.toml", "pyclm_config.toml"):
         shutil.copy(TOMLS / name, tmp_path / name)
     shutil.copy(RESOURCES / "test_schedule.toml", tmp_path / "schedule.toml")
@@ -205,12 +205,9 @@ def test_check_describes_grids_and_refuses_hdf5(tmp_path):
     text = report.text()
     assert "bar10.2: grid of 2 x 3 tiles, spacing 600.0 x 600.0 um" in text
     assert "set camera_roi to check" in text
-    assert any('need format = "ome-zarr"' in str(e) for e in report.errors)
 
     cfg = (tmp_path / "pyclm_config.toml").read_text()
-    cfg = cfg.replace('format = "hdf5"', 'format = "ome-zarr"').replace(
-        "config_path", "camera_roi = [0, 0, 500, 500]\nconfig_path", 1
-    )
+    cfg = cfg.replace("config_path", "camera_roi = [0, 0, 500, 500]\nconfig_path", 1)
     (tmp_path / "pyclm_config.toml").write_text(cfg)
     report = check_directory(tmp_path, pixel_size_um=1.0)
     assert report.ok or not report.errors, report.text()
@@ -228,9 +225,7 @@ def test_dry_run_grid(tmp_path):
         shutil.copy(TOMLS / name, tmp_path / name)
     shutil.copy(RESOURCES / "test_schedule.toml", tmp_path / "schedule.toml")
     cfg = (tmp_path / "pyclm_config.toml").read_text()
-    cfg = cfg.replace('format = "hdf5"', 'format = "ome-zarr"').replace(
-        "config_path", "camera_roi = [0, 0, 800, 800]\nconfig_path", 1
-    )
+    cfg = cfg.replace("config_path", "camera_roi = [0, 0, 800, 800]\nconfig_path", 1)
     (tmp_path / "pyclm_config.toml").write_text(cfg)
     toml = tmp_path / "bar10.toml"
     text = toml.read_text()
