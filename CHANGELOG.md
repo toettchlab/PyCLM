@@ -12,7 +12,10 @@
   `viewer.toml` names positions (list, minimap, on the image) and draws
   wells as circles or squares on the minimap (`[view] flip_x` / `flip_y`
   to match the plate; field names on hover when wells are drawn); it is
-  read again when it changes. Imaging channels are blended
+  read again when it changes.
+  A timeline in the Run dock shows progress through the run, light on per
+  experiment from the stored patterns, the `start_min` / `stop_min` window
+  ahead of the run, and the timepoint on screen; click it to go there. Imaging channels are blended
   additively, one color per channel name when there are several, so a
   group with no frame at the viewed position no longer hides the others;
   auto-contrast uses the newest frame of every position together (robust

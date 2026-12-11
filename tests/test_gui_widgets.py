@@ -19,6 +19,9 @@ from pyclm.gui.widgets import (
     Minimap,
     RunOverview,
     StatusLine,
+    Timeline,
+    TimelineRow,
+    light_window,
     positions_from_directory,
     status_text,
 )
@@ -116,3 +119,49 @@ def test_status_line_widget(app):
     line = StatusLine()
     assert line.update_from({"t": 0, "timepoints": 2, "experiments": {}}) == "t 0/2"
     assert line.text() == "t 0/2"
+
+
+def test_timeline_progress_light_and_click(app, tmp_path):
+    tl = Timeline()
+    tl.resize(300, 60)
+    assert tl.label() == "no timepoints yet"
+    tl.set_run(120, 30.0)  # an hour, a timepoint every 30 s
+    tl.set_progress(59)
+    assert tl.label() == "t 60/120  (30 min of 1 h 00 min)"
+    tl.set_rows(
+        [
+            TimelineRow(
+                "bar", "#4e79a7", {t: 20 <= t < 40 for t in range(60)}, (20, 100)
+            ),
+            TimelineRow("dark", "#f28e2b", {t: False for t in range(60)}),
+        ]
+    )
+    assert tl.height() == 34 + 2 * (Timeline.ROW_H + 2)
+    tl.set_viewed(30)
+    tl.grab()  # paints without error
+    clicked = []
+    tl.timeClicked.connect(clicked.append)
+    from qtpy import QtCore, QtGui
+
+    for x in (4, 150, 400):
+        ev = QtGui.QMouseEvent(
+            QtCore.QEvent.MouseButtonPress,
+            QtCore.QPointF(x, 10),
+            QtCore.QPointF(x, 10),
+            QtCore.Qt.LeftButton,
+            QtCore.Qt.LeftButton,
+            QtCore.Qt.NoModifier,
+        )
+        tl.mousePressEvent(ev)
+    assert clicked == [0, 60, 119]
+
+
+def test_light_window_from_the_experiment_file(tmp_path):
+    (tmp_path / "bar.toml").write_text("[pattern]\nstart_min = 10\nstop_min = 40\n")
+    (tmp_path / "open.toml").write_text("[pattern]\nstart_min = 5\n")
+    (tmp_path / "plain.toml").write_text("[pattern]\nmethod = 'bar'\n")
+    assert light_window(tmp_path, "bar", 30.0) == (20, 80)
+    assert light_window(tmp_path, "open", 60.0) == (5, None)
+    assert light_window(tmp_path, "plain", 60.0) is None
+    assert light_window(tmp_path, "missing", 60.0) is None
+    assert light_window(tmp_path, "bar", None) is None

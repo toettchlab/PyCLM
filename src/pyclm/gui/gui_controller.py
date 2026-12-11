@@ -40,7 +40,7 @@ from pyclm import io as pyclm_io
 from pyclm.io.export import pattern_planes, slm_labels
 
 from . import custom, instance
-from .widgets import RunOverview
+from .widgets import RunOverview, Timeline, TimelineRow, light_window
 
 logger = logging.getLogger(__name__)
 
@@ -421,6 +421,94 @@ class LiveExperiment:
                                 ps.put(self.index, i, plane)
         return changed
 
+    # ----------------------------------------------------------- light
+    lit: dict[int, bool]
+    _blank: dict[int, bool]
+
+    def light_until(self, upto: int) -> bool:
+        """
+        Fill ``self.lit`` (plan timepoint -> a non-blank pattern in force)
+        up to ``upto``; True if anything was added. Each stored pattern is
+        read once, however many timepoints use it.
+        """
+        if not hasattr(self, "lit"):
+            self.lit, self._blank = {}, {}
+        if self.exp.affine_transform is None:
+            return False
+        start = max(self.lit, default=-1) + 1
+        if upto < start:
+            return False
+        try:
+            index_at = self._pattern_indices()
+        except Exception as e:
+            logger.debug(f"light timeline: {e}")
+            index_at = None
+        added = False
+        for t in range(start, upto + 1):
+            if index_at is not None:
+                i = index_at(t)
+                if i is None:
+                    on = False
+                else:
+                    if i not in self._blank:
+                        pat = self._stored_pattern(i)
+                        self._blank[i] = pat is None or not np.any(pat)
+                    on = not self._blank[i]
+            else:  # other layouts: ask the reader
+                pat = self.exp.camera_pattern_at(t)
+                if pat is None:
+                    pat = self.exp.pattern_at(t)
+                on = pat is not None and bool(np.any(pat))
+            self.lit[t] = on
+            added = True
+        return added
+
+    def _pattern_indices(self):
+        """
+        t -> (store, index) of the pattern in force (OME-Zarr), from one read
+        of the frames table: the camera-space pattern where one was stored,
+        else the DMD pattern.
+        """
+        table = self.exp.frames
+        if table is None:
+            return None
+        kinds = table["kind"].to_pylist()
+        ts = table["t"].to_pylist()
+        columns = {
+            name: table[name].to_pylist()
+            for name in ("pattern_index", "dmd_index")
+            if name in table.column_names
+        }
+        if not columns:
+            return None
+        rows = []
+        for k, (kind, t) in enumerate(zip(kinds, ts, strict=False)):
+            if kind != "stim_event":
+                continue
+            for name in ("pattern_index", "dmd_index"):
+                i = columns.get(name, [None] * len(kinds))[k]
+                if i is not None and i == i:  # not None / NaN
+                    rows.append((t, name, int(i)))
+                    break
+        rows.sort()
+        import bisect
+
+        times = [t for t, _, _ in rows]
+
+        def index_at(t):
+            k = bisect.bisect_right(times, t) - 1
+            return None if k < 0 else rows[k][1:]
+
+        return index_at
+
+    def _stored_pattern(self, key):
+        name, i = key
+        attr = "_camera_arr" if name == "pattern_index" else "_pattern_arr"
+        arr = getattr(self.exp, attr, None)
+        if arr is not None and i < arr.shape[0]:
+            return np.asarray(arr[i])
+        return None
+
     def close(self):
         self.exp.close()
 
@@ -499,10 +587,12 @@ class ViewerDock(QtWidgets.QWidget):
     def __init__(self, directory: Path | None, parent=None):
         super().__init__(parent)
         self.overview = RunOverview(directory)
+        self.timeline = Timeline()
         self.controls = ViewerControls()
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.overview, stretch=2)
+        layout.addWidget(self.timeline)
         layout.addWidget(self.controls, stretch=1)
 
 
@@ -541,6 +631,7 @@ class ViewerApp:
         )
         self.dock = ViewerDock(experiment_dir)
         self.overview = self.dock.overview
+        self.timeline = self.dock.timeline
         self.controls = self.dock.controls
         self.viewer.window.add_dock_widget(
             self.dock, name="Run", area="right", tabify=False
@@ -560,6 +651,7 @@ class ViewerApp:
         self.controls.normalizeRequested.connect(self.normalize_all)
         self.controls.autoContrastChanged.connect(self._set_auto_contrast)
         self.viewer.dims.events.current_step.connect(self._slider_moved)
+        self.timeline.timeClicked.connect(self.view_time)
         self.viewer.bind_key("]", self.next_position, overwrite=True)
         self.viewer.bind_key("[", self.previous_position, overwrite=True)
         self.controls.select(0)
@@ -691,6 +783,13 @@ class ViewerApp:
     def _slider_moved(self, event=None) -> None:
         self.controls.select(self.current_position)
         self._show_overlay()
+        self._show_viewed_time()
+
+    def _show_viewed_time(self) -> None:
+        try:
+            self.timeline.set_viewed(round(self.viewer.dims.point[1]))
+        except Exception:
+            pass
 
     # -------------------------------------------------------- contrast
     def _auto_stacks(self) -> list[ChannelStack]:
@@ -722,6 +821,7 @@ class ViewerApp:
         for stack in changed:
             if stack.auto_contrast:
                 stack.reset_contrast(force=False)
+        self._update_timeline(status)
         if self.controls.auto_contrast.isChecked() and not all(
             s.auto_contrast for s in self.stacks.channels.values()
         ):
@@ -734,6 +834,53 @@ class ViewerApp:
             if current in self.positions:
                 self.view_label(current)
         return len(changed)
+
+    def _update_timeline(self, status: dict | None) -> None:
+        """Progress from status.json; light per experiment from the stored patterns."""
+        groups = [g for e in self.experiments for g in e.exp.groups.values()]
+        timepoints = (status or {}).get("timepoints") or max(
+            (g.timepoints for g in groups), default=0
+        )
+        interval = next((g.interval_s for g in groups if g.interval_s), None)
+        self.timeline.set_run(timepoints, interval)
+        acquired = None
+        if status:
+            acquired = status.get("acquired_t", status.get("t"))
+        elif groups:
+            acquired = max((e.exp.current_t for e in self.experiments), default=None)
+        self.timeline.set_progress(acquired)
+        self._show_viewed_time()
+        if acquired is None:
+            return
+        changed = False
+        for e in self.experiments:
+            try:
+                changed |= e.light_until(int(acquired))
+            except Exception as err:
+                logger.debug(f"light timeline {e.name}: {err}")
+        if not changed and self.timeline.rows:
+            return
+        by_stem: dict[str, dict[int, bool]] = {}
+        for e in self.experiments:
+            if e.exp.affine_transform is None:
+                continue
+            row = by_stem.setdefault(e.name.split(".")[0], {})
+            for t, on in getattr(e, "lit", {}).items():
+                row[t] = row.get(t, False) or on
+        minimap = self.overview.minimap
+        self.timeline.set_rows(
+            [
+                TimelineRow(
+                    stem,
+                    minimap.colour_of(stem),
+                    lit,
+                    light_window(self.experiment_dir, stem, interval)
+                    if self.experiment_dir
+                    else None,
+                )
+                for stem, lit in by_stem.items()
+            ]
+        )
 
     def _apply_fov(self):
         """Draw each position's field of view once the stores report a shape and pixel size."""
@@ -795,6 +942,7 @@ class ViewerApp:
         Save what the viewer shows as a PNG: ``position`` (index or name,
         default the first) at plan timepoint ``t`` (default its newest frame).
         """
+        self.refresh()  # what a timer tick would have loaded by now
         if isinstance(position, str):
             if position not in self.positions:
                 raise ValueError(

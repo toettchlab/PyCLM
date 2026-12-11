@@ -199,6 +199,10 @@ out["high_b"] = int(high[1].max())       # b.00 frames are 1000+
 out["high_a"] = int(high[0].max())       # a.00 frames are 10+
 out["title"] = app.viewer.title
 out["newest_b"] = app.newest_t(1)
+out["timeline"] = [
+    (r.name, sorted(t for t, on in r.lit.items() if on)) for r in app.timeline.rows
+]
+out["timeline_label"] = app.timeline.label()
 png = app.snapshot(d / "snap.png", position="b.00")
 import imageio.v3 as iio
 img = iio.imread(png)
@@ -240,6 +244,9 @@ def test_viewer_hooks_discovery_snapshot(two_positions):
     assert (out["high_a"], out["high_b"]) == (0, 1)
     assert out["title"] == "custom title"
     assert out["newest_b"] == 3  # the stimulation group images every t
+    # one row per experiment, the light on wherever a non-blank pattern was stored
+    assert out["timeline"] == [["a", [0, 1, 2, 3]], ["b", [0, 1, 2, 3]]]
+    assert out["timeline_label"].startswith("t 4/4")
     assert out["viewed"] == 1
     assert out["snap_mean"] > 0  # drawn, not a black hidden canvas
     assert not out["record_after_close"]

@@ -363,3 +363,187 @@ class RunOverview(QtWidgets.QWidget):
         self.status.update_from(status)
         self.minimap.set_status(status)
         return status
+
+
+# ================================================================ timeline
+@dataclass
+class TimelineRow:
+    """One experiment's light on the timeline."""
+
+    name: str
+    colour: str
+    lit: dict[int, bool]  # plan timepoint -> light on (from the stored patterns)
+    planned: tuple[int, int | None] | None = None  # (from t, until t) from the TOML
+
+
+class Timeline(QtWidgets.QWidget):
+    """
+    Progress through the run along plan timepoints: a bar filled up to the
+    newest acquired timepoint, a marker at the timepoint on screen, and one
+    row per experiment with the light on (cyan) where its stored pattern is
+    not blank and, ahead of the run, the window the experiment file sets
+    (``start_min`` / ``stop_min``) outlined. Click to show that timepoint.
+    """
+
+    timeClicked = QtCore.Signal(int)
+
+    LIGHT = QtGui.QColor("#22d3ee")
+    ROW_H = 9
+    MAX_ROWS = 12
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.timepoints = 0
+        self.interval_s: float | None = None
+        self.acquired: int | None = None
+        self.viewed: int | None = None
+        self.rows: list[TimelineRow] = []
+        self.setMinimumHeight(40)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        self.setToolTip("Run progress and light on per experiment; click to go there")
+
+    # ------------------------------------------------------------ data
+    def set_run(self, timepoints: int, interval_s: float | None) -> None:
+        if (timepoints, interval_s) != (self.timepoints, self.interval_s):
+            self.timepoints, self.interval_s = int(timepoints), interval_s
+            self._resize()
+
+    def set_progress(self, acquired: int | None) -> None:
+        if acquired != self.acquired:
+            self.acquired = acquired
+            self.update()
+
+    def set_viewed(self, t: int | None) -> None:
+        if t != self.viewed:
+            self.viewed = t
+            self.update()
+
+    def set_rows(self, rows: list[TimelineRow]) -> None:
+        self.rows = list(rows)
+        self._resize()
+
+    def _resize(self) -> None:
+        n = min(len(self.rows), self.MAX_ROWS)
+        self.setFixedHeight(34 + n * (self.ROW_H + 2))
+        self.update()
+
+    # --------------------------------------------------------- drawing
+    def _x(self, t: float, left: float, width: float) -> float:
+        n = max(self.timepoints, 1)
+        return left + width * t / n
+
+    def label(self) -> str:
+        if not self.timepoints:
+            return "no timepoints yet"
+        done = 0 if self.acquired is None else self.acquired + 1
+        text = f"t {done}/{self.timepoints}"
+        if self.interval_s:
+            total = self.timepoints * self.interval_s
+            text += f"  ({_duration(done * self.interval_s)} of {_duration(total)})"
+        return text
+
+    def paintEvent(self, event):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        pal = self.palette()
+        fg = pal.color(QtGui.QPalette.WindowText)
+        left, right = 4.0, float(self.width() - 4)
+        width = max(right - left, 1.0)
+        p.setPen(fg)
+        p.drawText(QtCore.QRectF(left, 0, width, 14), QtCore.Qt.AlignLeft, self.label())
+        # progress bar
+        y = 16.0
+        p.setPen(QtCore.Qt.NoPen)
+        p.setBrush(QtGui.QColor(128, 128, 128, 60))
+        p.drawRect(QtCore.QRectF(left, y, width, 8))
+        if self.acquired is not None and self.timepoints:
+            p.setBrush(QtGui.QColor(128, 128, 128, 170))
+            p.drawRect(QtCore.QRectF(left, y, self._x(self.acquired + 1, 0, width), 8))
+        # light rows
+        step = width / max(self.timepoints, 1)
+        y0 = y + 12
+        for k, row in enumerate(self.rows[: self.MAX_ROWS]):
+            ry = y0 + k * (self.ROW_H + 2)
+            p.setPen(QtCore.Qt.NoPen)
+            p.setBrush(QtGui.QColor(row.colour))
+            p.drawRect(QtCore.QRectF(left, ry, 3, self.ROW_H))
+            p.setBrush(self.LIGHT)
+            for t, on in row.lit.items():
+                if on:
+                    p.drawRect(
+                        QtCore.QRectF(
+                            self._x(t, left + 5, width - 5), ry, step + 0.5, self.ROW_H
+                        )
+                    )
+            if row.planned is not None:
+                start, stop = row.planned
+                stop = self.timepoints if stop is None else stop
+                after = 0 if self.acquired is None else self.acquired + 1
+                start = max(start, after)
+                if stop > start:
+                    pen = QtGui.QPen(self.LIGHT)
+                    pen.setStyle(QtCore.Qt.DashLine)
+                    p.setPen(pen)
+                    p.setBrush(QtCore.Qt.NoBrush)
+                    x0 = self._x(start, left + 5, width - 5)
+                    x1 = self._x(stop, left + 5, width - 5)
+                    p.drawRect(QtCore.QRectF(x0, ry + 1, x1 - x0, self.ROW_H - 2))
+        if len(self.rows) > self.MAX_ROWS:
+            p.setPen(fg)
+            p.drawText(
+                QtCore.QRectF(left, self.height() - 12, width, 12),
+                QtCore.Qt.AlignRight,
+                f"+{len(self.rows) - self.MAX_ROWS} more",
+            )
+        # the timepoint on screen
+        if self.viewed is not None and self.timepoints:
+            pen = QtGui.QPen(fg)
+            pen.setWidth(2)
+            p.setPen(pen)
+            x = self._x(self.viewed + 0.5, left, width)
+            p.drawLine(QtCore.QPointF(x, y - 2), QtCore.QPointF(x, self.height() - 2))
+        p.end()
+
+    def mousePressEvent(self, event):
+        if self.timepoints:
+            x = event.position().x() if hasattr(event, "position") else event.x()
+            t = int((x - 4) / max(self.width() - 8, 1) * self.timepoints)
+            self.timeClicked.emit(min(max(t, 0), self.timepoints - 1))
+        super().mousePressEvent(event)
+
+
+def _duration(seconds: float) -> str:
+    seconds = round(seconds)
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h} h {m:02d} min"
+    if m:
+        return f"{m} min" if not s else f"{m} min {s:02d} s"
+    return f"{s} s"
+
+
+def light_window(directory: Path, stem: str, interval_s: float | None):
+    """
+    ``(from t, until t)`` of an experiment's pattern from ``[pattern]``
+    ``start_min`` / ``stop_min`` in ``<stem>.toml``, or None when the file
+    sets neither (the light then depends on the method and is shown only as
+    it happens).
+    """
+    import tomllib
+
+    if not interval_s:
+        return None
+    try:
+        with open(Path(directory) / f"{stem}.toml", "rb") as fh:
+            pattern = tomllib.load(fh).get("pattern", {})
+    except (OSError, ValueError):
+        return None
+    start, stop = pattern.get("start_min"), pattern.get("stop_min")
+    if start is None and stop is None:
+        return None
+    per_min = 60.0 / interval_s
+    return (
+        round(float(start or 0) * per_min),
+        None if stop is None else round(float(stop) * per_min),
+    )
