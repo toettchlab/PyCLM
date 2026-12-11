@@ -178,10 +178,27 @@ def run_pyclm(
     record = {"config_path": config_path}
     error = None
     to_export = []
+    config = None
+    c = None
+    hook_results: list[dict] = []
     try:
         config = PyclmConfig.from_file(config_path)
         logger.info(f"loaded config from {config_path}")
         record["mm_config_path"] = config.config_path
+
+        # [hooks] on_start: the rig's commands before the microscope is loaded;
+        # one that fails stops the run
+        if _hooks_apply(config, dry):
+            from .hooks import run_hooks
+
+            hook_results += run_hooks(
+                config.hooks.on_start,
+                hook="on_start",
+                run_dir=experiment_directory,
+                cwd=config_path.parent,
+                timeout_s=config.hooks.timeout_seconds,
+                stop_on_failure=True,
+            )
 
         # custom methods: installed entry points and the configuration's `methods`;
         # the ones passed in code win
@@ -315,6 +332,11 @@ def run_pyclm(
         raise
     finally:
         try:
+            hook_results += _exit_hooks(
+                config, c, dry, experiment_directory, error, config_path
+            )
+            if hook_results:
+                record["hooks"] = hook_results
             write_run_record(
                 experiment_directory, started=started, dry=dry, error=error, **record
             )
@@ -338,6 +360,46 @@ def release_hardware(core) -> None:
         logger.info("devices unloaded")
     except Exception as e:
         logger.warning(f"unloading the devices at the end of the run failed: {e}")
+
+
+def _hooks_apply(config, dry: bool) -> bool:
+    return config is not None and (not dry or config.hooks.run_on_dry)
+
+
+def _exit_hooks(config, controller, dry, directory, error, config_path) -> list[dict]:
+    """
+    ``[hooks] on_exit``, however the run ended: first release the microscope
+    (the commands may need its devices), then run every command; failures are
+    logged, never raised.
+    """
+    if not _hooks_apply(config, dry) or not config.hooks.on_exit:
+        return []
+    from .hooks import run_hooks
+    from .run_record import _read_json, outcome_of
+
+    if controller is not None:
+        unload = getattr(controller.core, "unloadAllDevices", None)
+        if unload is not None:
+            try:
+                unload()
+                logger.info("[hooks] released the microscope's devices")
+            except Exception as e:
+                logger.error(f"[hooks] could not release the devices: {e!r}")
+    outcome = outcome_of(_read_json(Path(directory) / "status.json"), error)
+    if isinstance(error, KeyboardInterrupt):
+        outcome = "interrupted"
+    try:
+        return run_hooks(
+            config.hooks.on_exit,
+            hook="on_exit",
+            run_dir=directory,
+            cwd=Path(config_path).parent,
+            timeout_s=config.hooks.timeout_seconds,
+            outcome=outcome,
+        )
+    except Exception as e:
+        logger.error(f"[hooks] on_exit failed: {e!r}", exc_info=True)
+        return []
 
 
 def export_outputs(paths) -> list[Path]:

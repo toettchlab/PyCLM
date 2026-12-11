@@ -183,21 +183,46 @@ class Controller:
         # which SLM each experiment's pattern goes to
         slms = dict(slms or {})
         slm_devices, calibrations = {}, {}
+        # experiments that drive several DMDs: {name: [(label, shape, affine)]}
+        multi_slm = {}
         for name, experiment in schedule.experiments.items():
             label = getattr(experiment, "slm", None)
             if not label:
                 continue
-            if label not in slms:
-                raise ValueError(
-                    f"experiment {name}: [stimulation] slm = {label!r} has no "
-                    f"[slm.{label}] table in pyclm_config.toml "
-                    f"(configured: {', '.join(slms) or 'none'})"
+            labels = [label] if isinstance(label, str) else list(label)
+            for lbl in labels:
+                if lbl not in slms:
+                    raise ValueError(
+                        f"experiment {name}: [stimulation] slm = {label!r} has no "
+                        f"[slm.{lbl}] table in pyclm_config.toml "
+                        f"(configured: {', '.join(slms) or 'none'})"
+                    )
+            planes = [
+                (
+                    lbl,
+                    (int(slms[lbl][0][0]), int(slms[lbl][0][1])),
+                    np.array(slms[lbl][1], dtype=np.float32),
                 )
-            shape, affine = slms[label]
-            slm_devices[name] = label
-            calibrations[name] = (
-                (int(shape[0]), int(shape[1])),
-                np.array(affine, dtype=np.float32),
+                for lbl in labels
+            ]
+            # the writer records the first DMD's shape and affine (and every
+            # DMD's in the store's attributes for an experiment on several)
+            calibrations[name] = (planes[0][1], planes[0][2])
+            if len(labels) == 1:
+                slm_devices[name] = labels[0]
+                continue
+            if len({shape for _, shape, _ in planes}) > 1:
+                raise ValueError(
+                    f"experiment {name}: the DMDs {labels} have different shapes "
+                    f"({', '.join(str(s) for _, s, _ in planes)}); an experiment "
+                    "on several DMDs needs DMDs of one shape"
+                )
+            slm_devices[name] = tuple(labels)
+            multi_slm[name] = planes
+        if multi_slm and getattr(self.writer_process.writer, "format", None) == "hdf5":
+            raise ValueError(
+                f"experiment(s) {', '.join(multi_slm)} drive several DMDs, which "
+                '[output] format = "hdf5" cannot record; use "ome-zarr"'
             )
 
         # refuse to run before any models are loaded if outputs already exist
@@ -224,6 +249,9 @@ class Controller:
                 affine_transform[:, :2] *= binning
                 for _, affine in calibrations.values():
                     affine[:, :2] *= binning
+                for planes in multi_slm.values():
+                    for _, _, affine in planes[1:]:
+                        affine[:, :2] *= binning
                 logger.info(
                     f"dry run: affine transform scaled by the source binning {binning}"
                 )
@@ -278,6 +306,12 @@ class Controller:
                     f"stitched frame {geometry.shape(1)} px, overlap {oy} x {ox} px"
                 )
         self.pattern.grids = self.grids
+        both = sorted(set(self.grids) & set(multi_slm))
+        if both:
+            raise ValueError(
+                f"experiment(s) {', '.join(both)}: a grid position on several DMDs "
+                "is not supported"
+            )
 
         self.pattern.initialize(self.camera_properties)
 
@@ -340,11 +374,17 @@ class Controller:
             roi=camera_roi,
             grids=self.grids,
             calibrations=calibrations,
+            multi_slm=multi_slm,
         )
         self.microscope.slm_devices = slm_devices
         self.microscope.experiment_names = list(schedule.experiment_names)
         self.microscope.declare_slm()
         self.writer_process.base_path = out_path
+        if multi_slm:
+            self.writer_process.writer.multi_slm = {
+                name: [(lbl, list(shape), affine.tolist()) for lbl, shape, affine in p]
+                for name, p in multi_slm.items()
+            }
         all_layers = self.writer_process.initialize(
             plan, self.core, affine_transform, slm_shape, calibrations=calibrations
         )

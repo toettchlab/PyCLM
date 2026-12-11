@@ -212,11 +212,13 @@ class Stimulation(Strict):
         True, description="record the camera frame taken during stimulation"
     )
     binning: int | None = Field(None, ge=1, description="default: the imaging binning")
-    slm: str | None = Field(
+    slm: str | list[str] | None = Field(
         None,
         description="the MicroManager SLM (DMD) device this experiment's pattern goes "
         "to, one of the [slm.<label>] tables of pyclm_config.toml; default: "
-        "MicroManager's SLM device (Core-SLM), with the top-level affine_transform",
+        "MicroManager's SLM device (Core-SLM), with the top-level affine_transform. "
+        "A list of labels drives several DMDs at once: the pattern method returns "
+        "one plane per DMD, (n, H, W), plane k going to the k-th label",
     )
     order: Literal["first", "last"] = Field(
         "first",
@@ -235,6 +237,13 @@ class Stimulation(Strict):
     @model_validator(mode="after")
     def _props(self):
         _check_device_properties(self.device_properties)
+        if isinstance(self.slm, list):
+            if not self.slm:
+                raise ValueError("slm: an empty list; name at least one SLM")
+            if len(set(self.slm)) != len(self.slm):
+                raise ValueError(f"slm: a label appears twice in {self.slm}")
+            if len(self.slm) == 1:
+                self.slm = self.slm[0]
         return self
 
 
@@ -630,16 +639,60 @@ class AcquisitionConfig(Strict):
         description="how a frame is taken: snapImage, or a one-image sequence "
         "acquisition, which some cameras start faster",
     )
-    stimulation_timing: Literal["camera", "shutter"] = Field(
+    stimulation_timing: Literal["camera", "shutter", "hold"] = Field(
         "camera",
-        description="how a stimulation is timed: by a camera exposure, or, when its "
+        description="how a stimulation is timed: by a camera exposure; or, when its "
         "frame is not saved and no method reads it, by holding the current shutter "
-        "open for the exposure without the camera",
+        'open for the exposure without the camera ("shutter"); or "hold": the '
+        "stimulation light is switched on at each stimulation and stays on, "
+        "interrupted only while imaging frames are taken (stimulation frames are "
+        "not taken; one field per run)",
+    )
+    hold_shutters: list[str] = Field(
+        default_factory=list,
+        description='stimulation_timing = "hold": the MicroManager shutter devices '
+        "held open while the light is on (for example one per DMD light source); "
+        "empty: the current shutter (Core-Shutter) the stimulation's presets select",
+    )
+    hold_close_for_imaging: bool = Field(
+        True,
+        description='stimulation_timing = "hold": close the held shutters while '
+        "imaging frames are taken; false leaves them open and relies on the imaging "
+        "presets (a dichroic or turret move) to keep the stimulation light off the "
+        "sample",
     )
     reapply_camera_settings: bool = Field(
         False,
         description="set exposure and binning before every frame; by default they "
         "are set only when the camera reports other values",
+    )
+
+
+class HooksConfig(Strict):
+    """
+    ``[hooks]`` of ``pyclm_config.toml``: commands of the rig run before the
+    hardware is loaded and after it is released, however the run ends.
+    """
+
+    on_start: list[str] = Field(
+        default_factory=list,
+        description="command lines run in order before the microscope is loaded "
+        "(for example: put the rig in a safe state, wait for the camera to cool); "
+        "a command that fails or times out stops the run",
+    )
+    on_exit: list[str] = Field(
+        default_factory=list,
+        description="command lines run in order after the microscope is released, "
+        "whether the run finished, was stopped or failed (for example: light "
+        "sources off, laser power to zero, camera cooler on); a failure is logged "
+        "and the next command still runs",
+    )
+    timeout_seconds: float = Field(
+        300.0, gt=0, description="seconds each command may take before it is stopped"
+    )
+    run_on_dry: bool = Field(
+        False,
+        description="run the hooks for dry runs too (default: hardware runs only)",
     )
 
 
@@ -745,6 +798,7 @@ class PyclmConfig(Strict):
     )
     acquisition: AcquisitionConfig = Field(default_factory=AcquisitionConfig)
     output: OutputConfig = Field(default_factory=OutputConfig)
+    hooks: HooksConfig = Field(default_factory=HooksConfig)
 
     @model_validator(mode="after")
     def _shape(self):

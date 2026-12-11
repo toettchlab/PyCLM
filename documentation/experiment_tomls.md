@@ -118,6 +118,8 @@ DMD, `slm = "<label>"` sends this experiment's pattern to the DMD of that
 MicroManager device label, which needs an `[slm.<label>]` table in
 `pyclm_config.toml` (see [First-time setup](first_time_setup.md), "More than
 one DMD"); without it the pattern goes to MicroManager's default SLM.
+`slm = ["<label>", "<label>"]` drives several DMDs at once: the pattern
+method returns one plane per DMD, in that order.
 
 **`[segmentation]`** (optional). `method` is a built-in name (`cellpose`,
 `embryo_resizing`) or one registered with `run_pyclm(segmentation_methods=...)`;
