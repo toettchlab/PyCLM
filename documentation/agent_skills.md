@@ -107,10 +107,14 @@ I'm setting up a directory for today's bar experiments now.
 If a **plate map** for your vessel and a focus from a previous session are
 stored, Claude asks whether to reuse the z and focus-lock settings, use the
 sample as it is in focus now, or open Micro-Manager so you can focus. It then
-scouts around the well without light and proposes fields on the **Positions
-page** (`pyclm pick`: confluent fields of even density, apart; wells with too
-few are reported, not filled). The first time in a project it asks before
-scouting, since imaging light can activate some light-sensitive tools. Before
+asks how to choose fields. Scouting is optional: you can give positions, ask
+for a couple of random fields, or use the spot already in focus. On an
+immersion objective it offers to keep a run in one well. If you choose a
+scout, it scouts around the well without light and proposes fields on the
+**Positions page** (`pyclm pick`: confluent fields of even density, apart;
+wells with too few are reported, not filled). The first time in a project it
+asks before scouting, since imaging light can activate some light-sensitive
+tools. Before
 saying how many fields fit in the interval, it times a visit to each one
 (`pyclm timing`).
 

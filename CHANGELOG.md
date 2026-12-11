@@ -26,7 +26,9 @@ Scope tools that the plugin now prescribes, and the end-of-run export.
   while a run keeps falling behind; report only without `--act`.
 - **Plugin 0.4.0:** `pyclm-run` asks on a project's first run whether to
   write ImageJ stacks and whether imaging light could activate the tool
-  before the first scout, and prescribes `pyclm pick`, `pyclm timing`,
+  before the first scout, offers scouting as optional (positions given by
+  the person, a few random fields, or one well on an immersion objective),
+  and prescribes `pyclm pick`, `pyclm timing`,
   `pyclm pulse` and `pyclm lag`; bring-up lists `pfs_keep` and what to do
   when the camera cannot see the stimulation light.
 

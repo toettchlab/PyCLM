@@ -44,7 +44,8 @@ uses instead of asking again.
   finished run." If yes, set `[output] export_imagej = true` in the
   project's copy of `pyclm_config.toml`. The stacks are written after the
   run has freed the microscope, so they never hold up the next run.
-- **Imaging light on the tool.** Before the first scout or field pick:
+- **Imaging light on the tool.** Only if the person chooses a scout or
+  field pick (both optional, see "Fields"), before the first one:
   "Scouting images the sample with <channels, exposure, light source>.
   Some light-sensitive tools are activated by imaging light. Is that a
   concern for these cells, and if so, which channel and how short an
@@ -128,9 +129,21 @@ Micro-Manager should be opened. The GUI and PyCLM cannot hold the
 hardware together, so never open it while a run is going, and close
 nothing the person has open.
 
-**Fields.** Scouting around a focused position with no light, then
-picking fields on the Positions page (`pyclm-session-pages`), is the
-default. A scout is an ordinary run; nothing needs inventing:
+**Fields.** Scouting is an offer, never a required step. Ask how the
+person wants to choose fields, and make clear that a scout is optional:
+"How should we choose positions? I can scout a grid around the well
+center and propose fields (this images the sample first), or use
+positions you give me, for example a couple of random fields or the
+spot you already have in focus." If the person already has positions,
+or wants a few fields placed by hand or at random, take them as given
+(write them with `pyclm.directories.write_position_list`) and go to
+step 6. On an oil (or water) immersion objective, offer to keep all of
+a run's positions in one well: crossing between wells drags the oil
+and can cost the focus lock, and staying in one well keeps visits short. Say which wells or conditions that rules out, and let the person
+choose.
+
+When the person wants a scout, it is an ordinary run; nothing needs
+inventing:
 
 1. A directory with one imaging-only experiment (`[stimulation] exposure
    = 0`), `steps = 1`, and a grid of positions around the well center:
