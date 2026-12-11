@@ -304,6 +304,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PNG",
         help="save what the viewer would show as an image and exit (no window)",
     )
+    p.add_argument(
+        "--whole-window",
+        action="store_true",
+        help="with --snapshot: the whole window (dock, minimap), not only the image",
+    )
     p.add_argument("--position", default=None, help="position name or index")
     p.add_argument("--t", type=int, default=None, help="plan timepoint")
     p.add_argument(
@@ -596,6 +601,8 @@ def cmd_gui(args) -> int:
             extra += [f"--{flag}", str(value)]
     if getattr(args, "new_window", False):
         extra.append("--new-window")
+    if getattr(args, "whole_window", False):
+        extra.append("--whole-window")
     if getattr(args, "detached", False) and not getattr(args, "snapshot", None):
         _open_viewer_detached(Path(args.directory), extra)
         return 0

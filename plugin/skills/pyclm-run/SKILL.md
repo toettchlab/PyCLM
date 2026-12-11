@@ -176,6 +176,12 @@ see what it shows, take a snapshot instead, which opens no window:
 pyclm gui <dir> --snapshot view.png [--position <name>] [--t <timepoint>]
 ```
 
+When you build or start a run, write `<dir>/viewer.toml` from the
+design: a name for each position (well and condition, since labels are
+often numbers) and, when the plate map is known, each well as a circle in
+stage µm (documentation/command_line.md, "The live viewer"). Check it with
+`--snapshot view.png --whole-window`. The open viewer picks up changes.
+
 When the person wants to see something the viewer does not show (a mask,
 a ratio, the cells a method picked), write `<dir>/viewer.py` with an
 `@layer` function (`from pyclm.gui.custom import layer`; it gets the frame

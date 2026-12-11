@@ -8,7 +8,10 @@
   run has written anything adds outputs as they appear. `viewer.py` in the
   experiment directory adds layers computed from each frame
   (`pyclm.gui.custom.layer`); `pyclm gui --snapshot out.png` saves the view
-  without a window; `--position`, `--t`. Imaging channels are blended
+  without a window (`--whole-window` with the dock); `--position`, `--t`.
+  `viewer.toml` names positions (list, minimap, on the image) and draws
+  wells as circles or squares on the minimap; it is read again when it
+  changes. Imaging channels are blended
   additively, one color per channel name when there are several, so a
   group with no frame at the viewed position no longer hides the others;
   auto-contrast uses the newest frame instead of the slice on screen.

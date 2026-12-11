@@ -205,6 +205,20 @@ img = iio.imread(png)
 out["snap_mean"] = float(img[..., :3].mean())
 out["viewed"] = app.current_position
 app.close()
+# names and wells from viewer.toml, read again when it changes
+(d / "viewer.toml").write_text(
+    '[positions]\n"b.00" = "D3 MEKi"\n'
+    '[[wells]]\nname = "D3"\nx_um = 0\ny_um = 0\ndiameter_um = 500\n'
+    '[[wells]]\nname = "bad"\nx_um = 1\n'
+)
+app.refresh()
+out["rows"] = [app.controls.list.item(k).text() for k in range(app.controls.list.count())]
+out["overlay"] = app.viewer.text_overlay.text
+out["wells"] = [w.name for w in app.overview.annotations.wells]
+out["toml_problem"] = "viewer.toml" in app.viewer.status and "bad" in app.viewer.status
+app.snapshot(d / "whole.png", position="b.00", whole_window=True)
+out["whole_shape"] = list(iio.imread(d / "whole.png").shape[:2])
+app.close()
 out["record_after_close"] = (d / "viewer.json").exists()
 app.viewer.close()
 print("RESULT " + json.dumps(out))
@@ -223,3 +237,8 @@ def test_viewer_hooks_discovery_snapshot(two_positions):
     assert out["viewed"] == 1
     assert out["snap_mean"] > 0  # drawn, not a black hidden canvas
     assert not out["record_after_close"]
+    assert out["rows"] == ["a.00", "b.00  D3 MEKi"]
+    assert out["overlay"] == "b.00  D3 MEKi"
+    assert out["wells"] == ["D3"]
+    assert out["toml_problem"]
+    assert out["whole_shape"][1] > 1000  # the window with its dock, not the canvas

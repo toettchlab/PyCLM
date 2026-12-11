@@ -18,11 +18,18 @@ and, in Python:
 
 ```python
 import pyclm.io
-for d in ('02_open_loop_bar', '04_closed_loop_cellpose', '12_grid'):
-    for store in pyclm.io.find_experiments(f'experiments/{d}'):
+
+for d in ("02_open_loop_bar", "04_closed_loop_cellpose", "12_grid"):
+    for store in pyclm.io.find_experiments(f"experiments/{d}"):
         with pyclm.io.open(store) as exp:
-            print(exp.name, exp.current_t, exp.frames.num_rows, exp.pattern_at(0) is not None,
-                  exp.camera_pattern_at(0) is not None, exp.grid)
+            print(
+                exp.name,
+                exp.current_t,
+                exp.frames.num_rows,
+                exp.pattern_at(0) is not None,
+                exp.camera_pattern_at(0) is not None,
+                exp.grid,
+            )
 ```
 
 ## Pass means

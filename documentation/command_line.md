@@ -298,6 +298,7 @@ written anything, it waits and adds each output as it appears.
 | `--detached` | open the window in its own process and return |
 | `--position P`, `--t T` | open on this position (name or index) and plan timepoint |
 | `--snapshot out.png` | save what the window would show and exit, without showing it |
+| `--whole-window` | with `--snapshot`: the whole window (dock, minimap), not only the image |
 | `--hooks file.py` | extra layers from this file instead of `<dir>/viewer.py` |
 | `--new-window` | open even if a viewer is already open on the directory |
 
@@ -329,6 +330,30 @@ Each function gets the frame of `channel` (`ctx.frame`, `ctx.t`,
 and returns a 2D array the size of the frame, or `None`. `kind` is `image`
 or `labels`; other keywords go to napari. A function that raises is named
 in the status bar and skipped; the viewer keeps running.
+
+**Position names and a plate map: `viewer.toml`.** Position labels are
+often numbers. A `viewer.toml` in the experiment directory names them and
+draws the wells on the minimap:
+
+```toml
+[positions]            # position label = name
+"wave.00" = "D2 wave 60"
+"dark.00" = "E2 unlit"
+
+[[wells]]              # stage µm, as in the position list
+name = "D2"
+x_um = 41096
+y_um = -4490
+diameter_um = 5933
+note = "MEKi"          # optional, shown under the name
+shape = "circle"       # optional: "circle" (default) or "square"
+```
+
+The name appears next to the label in the positions list, alone on the
+minimap, and at the top left of the image. The viewer reads the file again
+when it changes; a key it cannot read is named in the status bar.
+`--snapshot out.png --whole-window` saves the window with its dock, to
+check the minimap without showing a window.
 
 ### Preview movies: `--movies`
 

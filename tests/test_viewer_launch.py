@@ -160,3 +160,37 @@ def test_hooks_missing_or_broken_file(tmp_path):
     assert "SyntaxError" in hooks.error
     with pytest.raises(ValueError, match="kind must be"):
         custom.layer("x", kind="points")
+
+
+# ------------------------------------------------------------ viewer.toml
+def test_annotations_parse_and_watch(tmp_path):
+    from pyclm.gui import plate_map as annotations
+
+    watched = annotations.Watched(tmp_path)
+    assert watched.poll()  # first look: no file, empty
+    assert watched.current.names == {}
+    assert not watched.poll()
+
+    (tmp_path / annotations.ANNOTATIONS_NAME).write_text(
+        '[positions]\n"3" = "D2 wave 60"\n"wave.00" = 7\n'
+        '[[wells]]\nname = "D2"\nx_um = 10\ny_um = -5\ndiameter_um = 6000\n'
+        'shape = "square"\nnote = "MEKi"\n'
+        '[[wells]]\nname = "E2"\nx_um = 10\n'
+        '[[wells]]\nname = "F2"\nx_um = 1\ny_um = 1\ndiameter_um = 1\nshape = "hex"\n'
+        "[plate]\nrows = 8\n"
+    )
+    assert watched.poll()
+    ann = watched.current
+    assert ann.names == {"3": "D2 wave 60", "wave.00": "7"}
+    assert ann.display("3") == "3  D2 wave 60"
+    assert ann.display("4") == "4"
+    assert [(w.name, w.shape, w.note) for w in ann.wells] == [("D2", "square", "MEKi")]
+    problems = " ".join(ann.problems)
+    assert "E2" in problems
+    assert "F2" in problems
+    assert "plate" in problems
+
+    (tmp_path / annotations.ANNOTATIONS_NAME).write_text("not toml [")
+    assert watched.poll()
+    assert watched.current.problems
+    assert watched.current.wells == []

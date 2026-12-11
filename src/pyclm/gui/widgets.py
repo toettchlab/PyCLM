@@ -13,6 +13,8 @@ from pathlib import Path
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from .plate_map import Annotations, Watched
+
 # a fixed palette, one color per experiment (stem), cycled
 PALETTE = (
     "#4e79a7",
@@ -162,6 +164,7 @@ class Minimap(QtWidgets.QGraphicsView):
         self.problems: set[str] = set()
         self._colours: dict[str, str] = {}
         self._items: dict[str, QtWidgets.QGraphicsItem] = {}
+        self.annotations = Annotations()
 
     # ------------------------------------------------------------ data
     def colour_of(self, experiment: str) -> str:
@@ -171,6 +174,11 @@ class Minimap(QtWidgets.QGraphicsView):
 
     def set_positions(self, positions: list[MapPosition]):
         self.positions = list(positions)
+        self.redraw()
+
+    def set_annotations(self, annotations: Annotations):
+        """Position names and wells (``viewer.toml``)."""
+        self.annotations = annotations
         self.redraw()
 
     def set_current(self, label: str | None):
@@ -196,13 +204,25 @@ class Minimap(QtWidgets.QGraphicsView):
         scene = self._scene
         scene.clear()
         self._items = {}
-        if not self.positions:
+        wells = self.annotations.wells
+        if not self.positions and not wells:
             scene.addText("no positions")
             return
         xs = [p.x for p in self.positions]
         ys = [p.y for p in self.positions]
+        for w in wells:  # the plate counts toward the extent
+            r = w.diameter_um / 2
+            xs += [w.x_um - r, w.x_um + r]
+            ys += [w.y_um - r, w.y_um + r]
         span = max(max(xs) - min(xs), max(ys) - min(ys), 1.0)
-        marker = span / 40.0 + 1.0
+        if self.positions:
+            pxs = [p.x for p in self.positions]
+            pys = [p.y for p in self.positions]
+            pspan = max(max(pxs) - min(pxs), max(pys) - min(pys), 1.0)
+        else:
+            pspan = span
+        marker = pspan / 40.0 + 1.0
+        self._draw_wells(wells)
         for p in self.positions:
             colour = QtGui.QColor(self.colour_of(p.experiment))
             pen = QtGui.QPen(colour)
@@ -220,10 +240,13 @@ class Minimap(QtWidgets.QGraphicsView):
                 item = scene.addEllipse(
                     p.x - marker, p.y - marker, 2 * marker, 2 * marker, pen, brush
                 )
-            item.setToolTip(f"{p.label}  x={p.x:.0f} µm  y={p.y:.0f} µm")
+            item.setToolTip(
+                f"{self.annotations.display(p.label)}  x={p.x:.0f} µm  y={p.y:.0f} µm"
+            )
             item.setData(0, p.label)
             self._items[p.label] = item
-            text = scene.addSimpleText(p.label)
+            # the name alone when there is one: the minimap is small
+            text = scene.addSimpleText(self.annotations.name_of(p.label) or p.label)
             text.setBrush(QtGui.QBrush(colour))
             text.setFlag(QtWidgets.QGraphicsItem.ItemIgnoresTransformations)
             text.setPos(p.x + marker, p.y + marker)
@@ -237,6 +260,25 @@ class Minimap(QtWidgets.QGraphicsView):
         label.setFlag(QtWidgets.QGraphicsItem.ItemIgnoresTransformations)
         label.setPos(x0, y0)
         self.fit()
+
+    def _draw_wells(self, wells) -> None:
+        """The plate behind the positions: one outline per well, its name above it."""
+        pen = QtGui.QPen(QtGui.QColor("#9a9a9a"))
+        pen.setCosmetic(True)
+        brush = QtGui.QBrush(QtGui.QColor(128, 128, 128, 28))
+        for w in wells:
+            r = w.diameter_um / 2
+            add = self._scene.addRect if w.shape == "square" else self._scene.addEllipse
+            item = add(w.x_um - r, w.y_um - r, 2 * r, 2 * r, pen, brush)
+            item.setZValue(-1)
+            item.setToolTip(" ".join(v for v in (w.name, w.note) if v))
+            text = self._scene.addSimpleText(
+                "\n".join(v for v in (w.name, w.note) if v)
+            )
+            text.setBrush(QtGui.QBrush(QtGui.QColor("#8a8a8a")))
+            text.setFlag(QtWidgets.QGraphicsItem.ItemIgnoresTransformations)
+            text.setPos(w.x_um - r, w.y_um - r)
+            text.setZValue(-1)
 
     def fit(self):
         rect = self._scene.itemsBoundingRect()
@@ -276,10 +318,17 @@ class RunOverview(QtWidgets.QWidget):
         layout.addWidget(self.status)
         layout.addWidget(self.minimap, stretch=1)
         self._positions_loaded = False
+        self._annotations = None if self.directory is None else Watched(self.directory)
+        self.annotations_changed = False
+
+    @property
+    def annotations(self) -> Annotations:
+        return self.minimap.annotations
 
     def set_directory(self, directory: Path):
         self.directory = Path(directory)
         self._positions_loaded = False
+        self._annotations = Watched(self.directory)
         self.refresh()
 
     def refresh(self) -> dict | None:
@@ -290,6 +339,9 @@ class RunOverview(QtWidgets.QWidget):
             if positions:
                 self.minimap.set_positions(positions)
                 self._positions_loaded = True
+        self.annotations_changed = self._annotations.poll()
+        if self.annotations_changed:
+            self.minimap.set_annotations(self._annotations.current)
         status = read_status(self.directory / "status.json")
         self.status.update_from(status)
         self.minimap.set_status(status)

@@ -438,11 +438,15 @@ class ViewerControls(QtWidgets.QWidget):
         layout.addWidget(self.hint)
         self._labels: list[str] = []
 
-    def set_positions(self, labels: list[str]) -> None:
+    def set_positions(self, labels: list[str], shown: list[str] | None = None) -> None:
+        """The positions, by label; ``shown`` is the text of each row (label and name)."""
         self._labels = list(labels)
+        row = self.list.currentRow()
         self.list.blockSignals(True)
         self.list.clear()
-        self.list.addItems(self._labels)
+        self.list.addItems(list(shown) if shown is not None else self._labels)
+        if 0 <= row < self.list.count():
+            self.list.setCurrentRow(row)
         self.list.blockSignals(False)
 
     def select(self, index: int) -> None:
@@ -571,8 +575,7 @@ class ViewerApp:
             self.positions.append(live.name)
             added = True
         if added:
-            self.controls.set_positions(self.positions)
-            self.controls.select(self.current_position)
+            self._show_names()
             if first_outputs:
                 first = next(iter(self.stacks.channels.values()), None)
                 if first is not None:
@@ -595,6 +598,29 @@ class ViewerApp:
         return self._add_outputs(specs) if specs else False
 
     # ------------------------------------------------------- positions
+    def _show_names(self) -> None:
+        """Position names from viewer.toml in the list and on the image."""
+        ann = self.overview.annotations
+        self.controls.set_positions(
+            self.positions, [ann.display(p) for p in self.positions]
+        )
+        self.controls.select(self.current_position)
+        self._show_overlay()
+
+    def _show_overlay(self) -> None:
+        if not self.positions:
+            return
+        label = self.positions[min(self.current_position, len(self.positions) - 1)]
+        try:
+            overlay = self.viewer.text_overlay
+            overlay.text = self.overview.annotations.display(label)
+            overlay.visible = True
+            overlay.font_size = 12
+            overlay.color = "white"
+            overlay.position = "top_left"
+        except Exception:
+            pass
+
     def _position_order(self, paths: list[str]) -> list[str]:
         """Outputs in the order of the position list (minimap), the rest after."""
         names = {}
@@ -632,6 +658,7 @@ class ViewerApp:
 
     def _slider_moved(self, event=None) -> None:
         self.controls.select(self.current_position)
+        self._show_overlay()
 
     # -------------------------------------------------------- contrast
     def _auto_stacks(self) -> list[ChannelStack]:
@@ -651,6 +678,8 @@ class ViewerApp:
     # --------------------------------------------------------- refresh
     def refresh(self) -> int:
         status = self.overview.refresh()
+        if self.overview.annotations_changed:
+            self._show_names()
         if self.discover:
             self._discover_outputs()
         self.show_status()
@@ -701,6 +730,9 @@ class ViewerApp:
             if not self.experiments:
                 text += " | waiting for the run's outputs"
             problems = [f"viewer.py: {self.hooks.error}"] if self.hooks.error else []
+            problems += [
+                f"viewer.toml: {p}" for p in self.overview.annotations.problems
+            ]
             problems += [f"{h.name}: {h.error}" for h in self.hooks.layers if h.failed]
             if problems:
                 text += " | " + "; ".join(problems)
@@ -724,7 +756,9 @@ class ViewerApp:
         """Show plan timepoint ``t`` (the time slider is in plan timepoints)."""
         self.viewer.dims.set_point(1, t)
 
-    def snapshot(self, path, position=None, t=None, size=None) -> Path:
+    def snapshot(
+        self, path, position=None, t=None, size=None, whole_window=False
+    ) -> Path:
         """
         Save what the viewer shows as a PNG: ``position`` (index or name,
         default the first) at plan timepoint ``t`` (default its newest frame).
@@ -749,11 +783,21 @@ class ViewerApp:
         QtWidgets.QApplication.processEvents()
         self.viewer.reset_view()
         path = Path(path)
-        self.viewer.screenshot(path=str(path), canvas_only=True, size=size, flash=False)
+        if whole_window:  # with the dock: status line, minimap, positions list
+            self.overview.minimap.fit()
+            QtWidgets.QApplication.processEvents()
+            qt_window.grab().save(str(path))
+        else:
+            self.viewer.screenshot(
+                path=str(path), canvas_only=True, size=size, flash=False
+            )
         return path
 
     def close(self):
-        self._timer.stop()
+        try:
+            self._timer.stop()
+        except RuntimeError:  # Qt already deleted it (the window closed first)
+            pass
         for e in self.experiments:
             e.close()
         if self._recorded:
@@ -787,6 +831,11 @@ def parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PNG",
         help="save the view as an image and exit, without showing a window",
+    )
+    p.add_argument(
+        "--whole-window",
+        action="store_true",
+        help="with --snapshot: the whole window (dock, minimap), not only the image",
     )
     p.add_argument(
         "--new-window",
@@ -842,7 +891,12 @@ def main(argv: list[str] | None = None) -> int:
             hooks=hooks,
         )
         try:
-            out = app.snapshot(args.snapshot, _position_arg(args.position), args.t)
+            out = app.snapshot(
+                args.snapshot,
+                _position_arg(args.position),
+                args.t,
+                whole_window=args.whole_window,
+            )
         finally:
             app.close()
             app.viewer.close()
