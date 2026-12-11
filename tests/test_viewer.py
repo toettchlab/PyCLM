@@ -386,6 +386,7 @@ out["map_note"] = any("unlit control" in t for t in tips)
 out["scale"] = [float(v) for v in stack.layer.scale]
 out["pixel_um"] = stack.pixel_um
 out["scale_bar"] = bool(app.viewer.scale_bar.visible)
+out["resolve"] = [app.position_index(v) for v in ("b.00", "D2 wave", "00", "1", "7", 1)]
 app.close()
 app.viewer.close()
 print("RESULT " + json.dumps(out))
@@ -412,6 +413,8 @@ def test_viewer_notes_saturation_clock(clipped):
     assert out["timeline_notes"] == ["focus lost", "media change"]
     assert out["near_t2"] == ["focus lost", "media change"]
     assert out["map_note"]
+    # labels and names before indices; "00" is on both labels, so an index
+    assert out["resolve"] == [1, 0, 0, 1, None, 1]
     if out["pixel_um"]:  # the store reports one: layers in µm, bar on
         assert out["scale"][2] == out["pixel_um"]
         assert out["scale_bar"]

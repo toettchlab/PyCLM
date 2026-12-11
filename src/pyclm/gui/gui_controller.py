@@ -970,6 +970,31 @@ class ViewerApp:
             self.viewer.dims.set_current_step(0, index)
         self.controls.select(index)
 
+    def position_index(self, value) -> int | None:
+        """
+        The index of a position given as a label (``wave.01``), its name in
+        viewer.toml, the number after its dot (``01``) when only one label
+        has it, or, failing all of those, an index. A label always wins over
+        an index, so ``01`` is never the second position by accident.
+        """
+        if isinstance(value, int):
+            return value if 0 <= value < len(self.positions) else None
+        value = str(value)
+        if value in self.positions:
+            return self.positions.index(value)
+        ann = self.overview.annotations
+        named = [k for k, p in enumerate(self.positions) if ann.name_of(p) == value]
+        if len(named) == 1:
+            return named[0]
+        suffix = [
+            k for k, p in enumerate(self.positions) if p.rsplit(".", 1)[-1] == value
+        ]
+        if len(suffix) == 1:
+            return suffix[0]
+        if value.isdigit() and int(value) < len(self.positions):
+            return int(value)
+        return None
+
     def view_label(self, label: str) -> None:
         if label in self.positions:
             self.view_position(self.positions.index(label))
@@ -1195,13 +1220,12 @@ class ViewerApp:
         default the first) at plan timepoint ``t`` (default its newest frame).
         """
         self.refresh()  # what a timer tick would have loaded by now
-        if isinstance(position, str):
-            if position not in self.positions:
-                raise ValueError(
-                    f"no position {position!r}; the positions are {self.positions}"
-                )
-            position = self.positions.index(position)
-        self.view_position(position or 0)
+        index = 0 if position is None else self.position_index(position)
+        if index is None:
+            raise ValueError(
+                f"no position {position!r}; the positions are {self.positions}"
+            )
+        self.view_position(index)
         if t is None:
             t = self.newest_t()
         if t is not None:
@@ -1297,9 +1321,8 @@ def _specs_for(experiment_dir: Path, src) -> tuple[list[tuple[str, str]], bool]:
 
 
 def _position_arg(value: str | None):
-    if value is None:
-        return None
-    return int(value) if value.isdigit() else value
+    """Kept as text: the viewer resolves it (``ViewerApp.position_index``)."""
+    return value
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1354,10 +1377,12 @@ def main(argv: list[str] | None = None) -> int:
         record=True,
     )
     position = _position_arg(args.position)
-    if isinstance(position, str):
-        app.view_label(position)
-    elif position is not None:
-        app.view_position(position)
+    if position is not None:
+        index = app.position_index(position)
+        if index is None:
+            print(f"no position {position!r}; the positions are {app.positions}")
+        else:
+            app.view_position(index)
     if args.t is not None:
         app.view_time(args.t)
     app.run()

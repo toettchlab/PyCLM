@@ -298,7 +298,7 @@ however long the run; scrubbing through time reads from disk.
 | Option | What it does |
 | --- | --- |
 | `--detached` | open the window in its own process and return |
-| `--position P`, `--t T` | open on this position (name or index) and plan timepoint |
+| `--position P`, `--t T` | open on this position and plan timepoint; `P` is a label (`wave.01`), a name from `viewer.toml`, the number after a label's dot (`01`) when only one label has it, or else an index from 0 |
 | `--snapshot out.png` | save what the window would show and exit, without showing it |
 | `--whole-window` | with `--snapshot`: the whole window (dock, minimap), not only the image |
 | `--hooks file.py` | extra layers from this file instead of `<dir>/viewer.py` |
