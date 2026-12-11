@@ -248,7 +248,7 @@ print("RESULT " + json.dumps(out))
 
 def test_viewer_hooks_discovery_snapshot(two_positions):
     out = run_scenario(two_positions, HOOKS_SCENARIO)
-    assert out["before"] == []  # nothing until the first tick looks
+    assert out["before"] == ["a.00", "b.00"]  # the first refresh runs at open
     assert out["after"] == ["a.00", "b.00"]
     assert out["record"] > 0
     assert out["customs"] == ["imaging/high"]
@@ -301,7 +301,6 @@ from pyclm.gui.gui_controller import ViewerApp
 
 d = Path(sys.argv[1])
 app = ViewerApp([(str(d / "a.00.zarr"), "imaging/545")], None, d, show=False)
-app.refresh()
 stack = app.stacks.channels["imaging/545"]
 pattern = app.stacks.patterns["imaging/pattern"]
 out = {
@@ -309,6 +308,7 @@ out = {
     "pattern_shape": list(pattern.data.shape),
     "t_range": app.viewer.dims.range[1].stop,
     "pattern_at_written": int(pattern.data.plane(0, 1).max()),
+    "timeline": app.timeline.label(),  # filled at open, not at the first tick
 }
 # a pattern source is never asked ahead of its frame; if it were, it is blank
 out["pattern_ahead"] = int(pattern.data.sources[0](4) is not None)
@@ -325,3 +325,4 @@ def test_viewer_never_shows_time_ahead_of_the_run(half_written):
     assert out["t_range"] == 1.0
     assert out["pattern_at_written"] > 0
     assert out["pattern_ahead"] == 0
+    assert out["timeline"].startswith("t ")

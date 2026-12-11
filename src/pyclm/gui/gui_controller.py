@@ -768,6 +768,7 @@ class ViewerApp:
         self._timer.setInterval(int(self.REFRESH_S * 1000))
         self._timer.timeout.connect(self._tick)
         self._timer.start()
+        self.refresh()  # the status line and timeline now, not at the first tick
         try:
             self.viewer.window._qt_window.destroyed.connect(lambda *_: self.close())
         except Exception:
