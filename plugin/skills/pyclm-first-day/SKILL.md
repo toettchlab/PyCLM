@@ -84,6 +84,14 @@ with the light in the wrong place is worse than no run.
 
 ## After the day
 
+Keep `first_day_log.md` going to the last run of the day, not only
+through bring-up: the runs on cells are where the remaining hand steps
+show. If the person goes straight on from the first run to more runs,
+the close step still happens at the end: copy the run records and say
+which proposals are waiting before the session ends. A local patch to
+PyCLM is always one of them (an issue for PyCLM), because a reinstall
+removes it.
+
 Read `first_day_log.md` back with the person. Each hand step marked as
 avoidable becomes a proposal (`pyclm-close-session`, step 2): to the
 microscope note, the lab file, or an issue for PyCLM.

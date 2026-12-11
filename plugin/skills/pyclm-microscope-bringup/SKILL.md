@@ -6,8 +6,11 @@ description: Get PyCLM running on a microscope it has never run on - install, th
 # Bring PyCLM up on a microscope
 
 Work in order. Each step ends with a check that must pass before the
-next one. Never edit the microscope's Micro-Manager `.cfg` yourself; tell
-the researcher what to change in Micro-Manager and why.
+next one. Do not edit the microscope's Micro-Manager `.cfg` on your own;
+tell the researcher what to change in Micro-Manager and why. If they ask
+you to write the change, write a new `.cfg` beside the old one (never
+overwrite it), say what differs, and have them load the new one in
+Micro-Manager before anything uses it.
 
 **Where the documentation is.** In a clone of the repository, the files
 named below are under `documentation/` and `docs/`. After a plain pip
@@ -98,8 +101,30 @@ pixel-size condition disagree, which is fixed in Micro-Manager's
 pixel-size calibration, or the condition is on a property no group sets,
 which is only information.
 
+**Camera to stage.** The pixel-size calibration also holds an affine
+(`PixelSizeAffine`) that says how the camera's axes sit on the stage's:
+whether the image is mirrored or turned. A pure scale such as
+`0.32,0,0,0,0.32,0` is often wrong. Scouting, `pyclm stitch` and turning
+a click on an overview into a stage position all depend on it, so
+measure it now, not during the first scout:
+
+1. On a sample with dense, even structure (transmitted light, or a
+   fluorescent slide with debris; sparse cells give weak, ambiguous
+   overlaps), snap a frame, move the stage +x by about a quarter of the
+   field, snap again; repeat for +y.
+2. Find the image shift of each move by phase correlation
+   (`skimage.registration.phase_cross_correlation`). The image moves by the
+   stage step divided by the pixel size, along some combination of its
+   axes: that gives the sign and axis swap (`identity`, `flip_ud`,
+   `flip_lr`, `transpose`, ...).
+3. Tell the researcher the affine to enter in Micro-Manager's pixel-size
+   calibration (or write it into a new `.cfg`, as above), and write the
+   orientation in `RIG.md`. Until it is in the `.cfg`, pass the
+   orientation to `pyclm stitch --orientation`.
+
 **Check:** `pyclm check <dir> --mm-config <the .cfg>` reports no unknown
-presets and the expected pixel size.
+presets and the expected pixel size, and a +x stage move moves the image
+the way `RIG.md` says.
 
 ## 3. `pyclm_config.toml`
 
@@ -121,6 +146,18 @@ Every field is documented in `documentation/first_time_setup.md`, §3.
      and `get_slm_width` in the same notebook give the DMD shape.
   3. Paste them into `pyclm_config.toml`, and check them with first light
      (§4), not by eye on the numbers.
+
+  **If the Projector calibration fails** ("Spot ... was not detected on
+  camera" while the spot is visible), the DMD may be slow: some (a
+  Mightex Polygon over the pycro-manager bridge, for example) take about
+  a second from a new image to light, and the plugin snaps before that.
+  Calibrate with a spot grid instead: display single spots (a few DMD
+  pixels wide) at a 5 × 5 grid of known DMD coordinates, wait for the
+  light (measure the delay once: snap repeatedly after setting a spot),
+  snap, find each spot's centroid, drop spots that fall off the camera,
+  and fit the camera-to-DMD affine by least squares. Report the residual;
+  under about one DMD pixel RMS is good. Write down the delay you
+  measured in `RIG.md`: it matters for short stimulation exposures (§4).
   Keep one config per objective, as `pyclm_config.<objective>.toml`; only
   one may sit in an experiment directory.
 - **A second (third, ...) DMD** gets its own `[slm.<label>]` table, keyed
@@ -134,7 +171,14 @@ Every field is documented in `documentation/first_time_setup.md`, §3.
   false`. Some adapters (MightexPolygon, XCiteLed) need a second copy to
   drive a second device, so do first light on each DMD on its own. See `documentation/first_time_setup.md`, "More than
   one DMD".
-- `camera_roi`: `pyclm check` prints the DMD footprint and suggests it.
+- `camera_roi`: `pyclm check` prints the DMD footprint and suggests it;
+  `pyclm run` prints the same suggestion clipped to the sensor, which is
+  the one to use.
+- `device_working_dir`: some vendor adapters load their SDK from the
+  working folder (the Mightex Polygon looks for `MT_Polygon400_SDK\`).
+  PyCLM loads the devices with the Micro-Manager folder as the working
+  folder, as the Micro-Manager GUI does; set this only if the SDK sits
+  elsewhere. Do not copy SDK folders into experiment directories.
 - `position_mover`:
   - `"basic"`: XY then Z, no focus lock. Start here on any rig.
   - `"pfs"`: Nikon Perfect Focus only.
@@ -155,7 +199,10 @@ mover it resolved to.
 2. A `full_on` experiment with one position and `steps = 3`. The
    stimulation frame must be lit edge to edge inside the ROI. If the
    light is shifted, rotated or mirrored, the affine is wrong.
-   Recalibrate; do not compensate in a pattern method.
+   Recalibrate; do not compensate in a pattern method. If the frame is
+   dark or only partly lit although the affine is right, the DMD is
+   slower than the exposure (see the calibration note above): say so
+   and lengthen the stimulation exposure or `settle_time_seconds`.
 3. A `bar` experiment. The bar must move in +y for positive `speed_um_per_min`
    in the viewer (`pyclm run <dir> --gui`).
 

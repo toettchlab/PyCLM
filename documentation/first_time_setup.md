@@ -96,6 +96,13 @@ camera_roi = [256, 128, 1536, 1792]
 # one vendor, for example).
 parallel_device_initialization = true
 
+# Optional. The working folder while MicroManager loads the devices. Some
+# vendor adapters (the Mightex Polygon) look for their SDK folder in the working
+# folder. By default PyCLM loads the devices from the MicroManager folder, as
+# the MicroManager GUI does, whatever folder the run was started in; "." keeps
+# the run's own working folder, a path (relative to this file) uses another.
+# device_working_dir = "C:/Program Files/Micro-Manager-2.0"
+
 # Optional. Your own pattern / segmentation / tracking methods: Python files
 # (relative to this file) or module names. Each method class they define is
 # available by its `name` in the experiment TOMLs, to `pyclm run`, `check`

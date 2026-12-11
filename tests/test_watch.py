@@ -229,3 +229,63 @@ def test_detached_dry_run_end_to_end(tmp_path):
     status = json.loads((demo / "status.json").read_text())
     assert status["done"] is True
     assert (demo / "watch" / "flags.json").exists()
+
+
+def _fake_started(tmp_path):
+    log = tmp_path / "detached.log"
+    log.write_text(
+        'Traceback ...\nOSError: Error in device "DMD": Unable to communicate (35)\n'
+    )
+    return detach.DetachedRun(4242, ["x"], log, tmp_path / "detached.json", None)
+
+
+class _Clock:
+    def __init__(self, start):
+        self.t = start
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+def test_wait_for_start_reports_a_crash_at_start_up(tmp_path):
+    import time
+
+    started = _fake_started(tmp_path)
+    clock = _Clock(time.time())
+    check = detach.wait_for_start(
+        started, 10, alive=lambda pid: False, clock=clock, sleep=clock.sleep
+    )
+    assert check.state == "exited"
+    assert "Unable to communicate" in check.text()
+    assert "STOPPED" in check.text()
+
+
+def test_wait_for_start_sees_the_first_status(tmp_path):
+    import time
+
+    started = _fake_started(tmp_path)
+    (tmp_path / "status.json").write_text(json.dumps({"t": 0, "done": False}))
+    clock = _Clock(time.time())
+    check = detach.wait_for_start(
+        started, 10, alive=lambda pid: True, clock=clock, sleep=clock.sleep
+    )
+    assert check.state == "running"
+
+
+def test_wait_for_start_ignores_an_old_status_and_times_out(tmp_path):
+    import os
+    import time
+
+    started = _fake_started(tmp_path)
+    old = tmp_path / "status.json"
+    old.write_text(json.dumps({"t": 9, "done": True}))
+    os.utime(old, (time.time() - 3600, time.time() - 3600))
+    clock = _Clock(time.time())
+    check = detach.wait_for_start(
+        started, 3, alive=lambda pid: True, clock=clock, sleep=clock.sleep
+    )
+    assert check.state == "starting"
+    assert check.waited_s >= 3

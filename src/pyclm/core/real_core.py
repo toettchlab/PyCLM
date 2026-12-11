@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+import os
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from pymmcore_plus import CMMCorePlus
@@ -11,13 +14,35 @@ from .core_interface import MicroscopeCoreInterface
 logger = logging.getLogger(__name__)
 
 
+@contextmanager
+def _working_dir(path: Path | None) -> Iterator[None]:
+    """Run the block with ``path`` as the working folder (None: unchanged)."""
+    if path is None:
+        yield
+        return
+    before = Path.cwd()
+    if Path(path).resolve() != before.resolve():
+        logger.info(f"loading the devices with working folder {path}")
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(before)
+
+
 class RealMicroscopeCore(MicroscopeCoreInterface):
     """
     Delegates everything to an internal CMMCorePlus.
     """
 
-    def __init__(self, parallel_device_initialization: bool = True):
+    def __init__(
+        self,
+        parallel_device_initialization: bool = True,
+        device_working_dir: str | None = None,
+    ):
         self._core = CMMCorePlus()
+        # None: the MicroManager folder; ".": the process's own working folder
+        self.device_working_dir = device_working_dir
         if not parallel_device_initialization:
             # MMCore initializes adapter modules in parallel threads by default;
             # serial initialization follows the order of the .cfg, which two
@@ -26,8 +51,10 @@ class RealMicroscopeCore(MicroscopeCoreInterface):
             logger.info("MicroManager devices are initialized one at a time")
 
     def loadSystemConfiguration(self, configuration):
+        configuration = Path(configuration).resolve()
         try:
-            self._core.loadSystemConfiguration(str(configuration))
+            with _working_dir(self._device_dir()):
+                self._core.loadSystemConfiguration(str(configuration))
         except Exception as e:
             if "interface" in str(e).lower():
                 raise RuntimeError(f"{e}" + chr(10) + device_interface_hint()) from e
@@ -45,6 +72,27 @@ class RealMicroscopeCore(MicroscopeCoreInterface):
                 "(pyproject.toml, [tool.uv])."
             )
         logger.info(f"microscope core: {versions_hint()}; {len(groups)} config groups")
+
+    def _device_dir(self) -> Path | None:
+        """
+        The working folder while devices load: vendor adapters such as the
+        Mightex Polygon look for their SDK folder in the working folder, which
+        is the MicroManager folder when the GUI loads them but the experiment
+        directory in a detached run.
+        """
+        chosen = getattr(self, "device_working_dir", None)
+        if chosen == ".":
+            return None
+        if chosen is not None:
+            return Path(chosen)
+        search = getattr(self._core, "getDeviceAdapterSearchPaths", None)
+        folders = [Path(p) for p in (search() if search else None) or ()]
+        folders = [p for p in folders if p.is_dir()]
+        # the folder that holds the device adapters (mmgr_dal_*) first
+        for p in folders:
+            if any(p.glob("mmgr_dal_*")):
+                return p
+        return folders[0] if folders else None
 
     def getSLMDevice(self) -> str:
         return self._core.getSLMDevice()

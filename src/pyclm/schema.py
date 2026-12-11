@@ -73,12 +73,33 @@ def _check_version(v: int) -> int:
     return v
 
 
+def split_device_property(key: str) -> tuple[str, str]:
+    """
+    ``"Device-Property"`` -> ``("Device", "Property")``. A device label or
+    property name that contains a dash (NI-DAQ outputs such as
+    ``Dev1-AO0``) is written with ``::`` between the two instead:
+    ``"Dev1-AO0::Voltage"``.
+    """
+    if "::" in key:
+        device, _, prop = key.partition("::")
+    elif key.count("-") == 1:
+        device, _, prop = key.partition("-")
+    else:
+        raise ValueError(
+            f'device property key {key!r} must be written "Device-Property", or '
+            '"Device::Property" when the device or property name contains a dash'
+        )
+    if not device or not prop:
+        raise ValueError(
+            f'device property key {key!r} must be written "Device-Property" '
+            '(or "Device::Property")'
+        )
+    return device, prop
+
+
 def _check_device_properties(table: dict) -> dict:
     for key in table:
-        if key.count("-") != 1 or not all(key.split("-")):
-            raise ValueError(
-                f'device property key {key!r} must be written "Device-Property"'
-            )
+        split_device_property(key)
     return table
 
 
@@ -196,6 +217,13 @@ class Stimulation(Strict):
         description="the MicroManager SLM (DMD) device this experiment's pattern goes "
         "to, one of the [slm.<label>] tables of pyclm_config.toml; default: "
         "MicroManager's SLM device (Core-SLM), with the top-level affine_transform",
+    )
+    order: Literal["first", "last"] = Field(
+        "first",
+        description='when the stimulation frame is taken at a position: "first" '
+        '(before the imaging channels, the default) or "last" (after them, so each '
+        "timepoint's images are taken before its light; the DMD is set just before "
+        "the stimulation frame)",
     )
     config_groups: dict[str, str] = Field(
         default_factory=dict, description="group = preset"
@@ -505,6 +533,7 @@ class ExperimentConfig(Strict):
             tracking=tracking,
             segmentations=segmentations,
             slm=self.stimulation.slm,
+            stimulation_order=self.stimulation.order,
         )
 
     @classmethod
@@ -669,6 +698,14 @@ class PyclmConfig(Strict):
         "adapters that share a vendor library which is not thread-safe (two DMDs "
         "of one vendor, for example)",
     )
+    device_working_dir: str | None = Field(
+        None,
+        description="the working folder while MicroManager loads and initializes "
+        "the devices; some vendor adapters (the Mightex Polygon) look for their SDK "
+        "folder there. Default: the MicroManager folder the adapters are loaded "
+        "from, as when the MicroManager GUI loads them; a path (relative to this "
+        'file) to use another folder; "." keeps the run\'s own working folder',
+    )
     focus_device: str = Field(
         "ZDrive", description="MicroManager focus (Z) device selected at start-up"
     )
@@ -677,7 +714,7 @@ class PyclmConfig(Strict):
         description='how the stage moves to a position: "basic" (XY then Z), "pfs" '
         "(Nikon Perfect Focus: move, apply the PFS offset, wait for the lock), "
         '"pfs_keep" (as "pfs", but while the lock holds at the same offset only XY '
-        "moves and the lock is awaited; falls back to \"pfs\"), or "
+        'moves and the lock is awaited; falls back to "pfs"), or '
         '"package.module:ClassName" for a custom PositionMover subclass',
     )
     settle_time_seconds: float = Field(
@@ -800,7 +837,7 @@ def _groups(table: dict[str, str]) -> list[ConfigGroup]:
 def _props(table: dict[str, Scalar]) -> list[DeviceProperty]:
     out = []
     for key, value in table.items():
-        device, prop = key.split("-", 1)
+        device, prop = split_device_property(key)
         out.append(DeviceProperty(device, prop, value, check_type(value)))
     return out
 

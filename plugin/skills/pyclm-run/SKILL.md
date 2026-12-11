@@ -55,7 +55,10 @@ session on the microscope PC starts in such a folder, or the person says
 
 Ask before using a plate map or a stored focus. The person may want the
 well that is in focus right now, and finding wells for a new map needs
-their help.
+their help. Ask once per session: after the person has answered, later
+runs in the same session reuse that answer, and you say which map and
+focus a run uses. A map written in this session (from another program's
+plate files, say) still gets the question before its first use.
 
 **Plate maps.** `microscopes/<name>/plates/<format>.toml` in the lab
 context holds where one vessel format's wells sit on this stage (two
@@ -107,8 +110,21 @@ nothing the person has open.
 
 **Fields.** Scouting around a focused position with no light, then
 picking fields on the Positions page (`pyclm-session-pages`), is the
-default. Write the picked positions as the experiment's `PositionList.pos`
-(`pyclm.directories.write_position_list` writes one).
+default. A scout is an ordinary run; nothing needs inventing:
+
+1. A directory with one imaging-only experiment (`[stimulation] exposure
+   = 0`), `steps = 1`, and a grid of positions around the well center:
+   tiles one field apart less about 5 % overlap, named
+   `<well>.r<row>c<col>` so the person can name a tile. Write the
+   positions with `pyclm.directories.write_position_list`, never by hand.
+2. `pyclm run <scout> --detached`, then `pyclm stitch <scout> --every-s 5`
+   for a live overview (`stitched/overview.png`).
+3. The overview is only right if the camera-to-stage orientation is
+   known (`pyclm-microscope-bringup`, "Camera to stage"; `RIG.md`). If it
+   is not, say so, pass `--orientation` from `RIG.md`, and do not guess
+   it from a sparse scout.
+4. Picked tiles keep their grid stage positions, so a pick needs no
+   conversion. Write them as the experiment's `PositionList.pos`.
 
 ## 1. Before light goes on cells
 

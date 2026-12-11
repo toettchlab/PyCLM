@@ -78,6 +78,15 @@ class PreviewResult:
             f"{info.get('lit_fraction', 0) * 100:.1f} % of the field lit, "
             f"generated in {info.get('generate_s', 0):.2f} s"
         )
+        if (
+            info.get("dmd_reach_fraction") is not None
+            and info["dmd_reach_fraction"] < 1
+        ):
+            lines.append(
+                f"  the DMD reaches {info['dmd_reach_fraction'] * 100:.0f} % of the "
+                f"field: {info['reachable_lit_fraction'] * 100:.1f} % is actually lit "
+                "(the overlays show only that part, the DMD's edge outlined)"
+            )
         for name, seconds in info.get("segmentation_s", {}).items():
             lines.append(
                 f"  segmentation '{name}': {info['objects'].get(name, 0)} objects in {seconds:.2f} s"
@@ -298,8 +307,12 @@ def preview(
                 ],
             )
         from .core.real_core import RealMicroscopeCore
+        from .run_pyclm import _device_working_dir
 
-        core = RealMicroscopeCore()
+        core = RealMicroscopeCore(
+            parallel_device_initialization=config.parallel_device_initialization,
+            device_working_dir=_device_working_dir(config, found),
+        )
         core.loadSystemConfiguration(config.config_path)
         if config.focus_device:
             core.setFocusDevice(config.focus_device)
@@ -529,6 +542,32 @@ def preview(
         result.paths[f"labels {channel} {name}"] = path
     camera_pattern = np.clip(pattern, 0, 1)
     camera_stack = np.clip(np.stack(patterns), 0, 1).astype(np.float32)
+    # the method draws over the whole frame, but only what the DMD reaches is
+    # lit: the overlays show that part, with the DMD's edge outlined
+    reach = None
+    if config is not None and geometry is None and camera_pattern.ndim == 2:
+        from .io.export import dmd_reach, reach_outline
+
+        own = config.slm_calibrations().get(getattr(exp, "slm", None))
+        slm_shape, affine = (
+            own if own is not None else (config.slm_shape, config.affine)
+        )
+        roi = config.camera_roi
+        reach = dmd_reach(
+            affine,
+            slm_shape,
+            camera_pattern.shape,
+            model.binning * source_binning,
+            (0, 0) if roi is None else (int(roi[0]), int(roi[1])),
+        )
+        edge = reach_outline(reach)
+
+    def _shown(p):
+        if reach is None:
+            return p
+        p = np.where(reach, p, 0)
+        return np.maximum(p, 0.5 * edge)
+
     path = out_dir / "pattern_camera.tif"
     tifffile.imwrite(
         path,
@@ -539,12 +578,12 @@ def preview(
     first = next(iter(frames.values()), None)
     if first is not None:
         path = out_dir / "pattern_overlay.png"
-        imsave(path, _overlay(first, camera_pattern), check_contrast=False)
+        imsave(path, _overlay(first, _shown(camera_pattern)), check_contrast=False)
         result.paths["overlay"] = path
         if series:
             import imageio.v3 as iio
 
-            overlays = [_overlay(first, p) for p in camera_stack]
+            overlays = [_overlay(first, _shown(p)) for p in camera_stack]
             captions = []
             for row in rows:
                 note = "" if row["active"] and row["stimulated"] else "  no light"
@@ -608,6 +647,11 @@ def preview(
         "generate_s": generate_s,
         "lit_fraction": lit,
         "dmd_lit_fraction": dmd_lit,
+        # the share of the field lit where the DMD reaches (None: not known)
+        "reachable_lit_fraction": None
+        if reach is None
+        else float(((pattern > 0) & reach).mean()),
+        "dmd_reach_fraction": None if reach is None else float(reach.mean()),
         "requested_settings": result.requests,
         "timepoints": rows if series else None,
         "outputs": {k: str(v) for k, v in result.paths.items()},

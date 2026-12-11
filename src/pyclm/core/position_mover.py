@@ -160,11 +160,18 @@ class PFSKeepLockMover(PFSPositionMover):
 
     def _locked_at(self, core, pfs_offset) -> bool:
         try:
-            if core.getProperty(self.PFS_DEVICE, self.PFS_STATUS_PROPERTY) != self.PFS_LOCKED_VALUE:
+            if (
+                core.getProperty(self.PFS_DEVICE, self.PFS_STATUS_PROPERTY)
+                != self.PFS_LOCKED_VALUE
+            ):
                 return False
             if core.getProperty(self.PFS_DEVICE, self.PFS_MAINTENANCE_PROPERTY) != "On":
                 return False
-            if pfs_offset is not None and abs(core.getAutoFocusOffset() - float(pfs_offset)) > self.OFFSET_TOLERANCE:
+            if (
+                pfs_offset is not None
+                and abs(core.getAutoFocusOffset() - float(pfs_offset))
+                > self.OFFSET_TOLERANCE
+            ):
                 return False
         except Exception as e:
             logger.warning(f"cannot read the PFS state ({e}); full move")
@@ -180,7 +187,10 @@ class PFSKeepLockMover(PFSPositionMover):
         core.setXYPosition(position.x, position.y)
         core.waitForDevice(core.getXYStageDevice())
         lock_start = time()
-        while core.getProperty(self.PFS_DEVICE, self.PFS_STATUS_PROPERTY) != self.PFS_LOCKED_VALUE:
+        while (
+            core.getProperty(self.PFS_DEVICE, self.PFS_STATUS_PROPERTY)
+            != self.PFS_LOCKED_VALUE
+        ):
             if time() - lock_start > self.KEEP_LOCK_S:
                 logger.warning(
                     f"PFS lock not back {self.KEEP_LOCK_S:.1f}s after the xy move; full move"
