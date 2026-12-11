@@ -108,7 +108,11 @@ If a **plate map** for your vessel and a focus from a previous session are
 stored, Claude asks whether to reuse the z and focus-lock settings, use the
 sample as it is in focus now, or open Micro-Manager so you can focus. It then
 scouts around the well without light and proposes fields on the **Positions
-page**.
+page** (`pyclm pick`: confluent fields of even density, apart; wells with too
+few are reported, not filled). The first time in a project it asks before
+scouting, since imaging light can activate some light-sensitive tools. Before
+saying how many fields fit in the interval, it times a visit to each one
+(`pyclm timing`).
 
 A plate map records where one vessel format's wells sit on the stage and where
 focus is. When there is none, Claude asks whether you want to help set one up:
@@ -153,7 +157,9 @@ Approve the design and start.
 
 Claude starts the run with `pyclm run --detached`, so it continues if the
 terminal or Claude is closed, and checks that the first timepoint arrives.
-One run holds the microscope at a time.
+One run holds the microscope at a time. On a microscope whose camera cannot
+see the stimulation light, Claude offers light pulses to watch at the
+eyepiece first (`pyclm pulse`).
 
 ```{admonition} You
 :class: chat-you
@@ -186,13 +192,18 @@ late, no flags so far. KTR activity under the bars has been falling since
 t 6; the dark fields are flat.
 ```
 
+If a run keeps falling behind, Claude stops experiments only in an order you
+approved with the design (`pyclm lag`); otherwise it reports the flag.
+
 Notifications to a phone need Remote Control on (Connecting to Claude Code
 projects, below), and the Claude session to stay open.
 
 ### 6. Export
 
 When the run ends, Claude exports and packs the data and writes the session
-record. The run record (`run_record.json`) and what was learned go to the
+record. On a project's first run it asks whether runs should also write
+ImageJ stacks; the default is no, and `pyclm export` writes them later from
+any run. The run record (`run_record.json`) and what was learned go to the
 project; changes for the lab go to `proposals/`.
 
 ```{admonition} You

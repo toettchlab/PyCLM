@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+Scope tools that the plugin now prescribes, and the end-of-run export.
+
+- **ImageJ stacks are off by default** (`[output] export_imagej = false`).
+  When a run is set to write them, it writes them after it has unloaded the
+  devices and released the microscope lock, so a chained run (`pyclm watch
+  --then "pyclm run ..."`) is never refused while the stacks are written.
+  The stacks open one channel at a time with display ranges from the data
+  (raw: 0.1st to 99.9th percentile; labels and tracks: 0 to the largest id;
+  pattern: 0 to 255) instead of an overlay with fixed ranges. Pixel values
+  are unchanged.
+- **`pyclm timing <dir>`** times a visit to each position with the
+  configured mover (no light) and writes `timing/visits.json`; `pyclm check`
+  adds the measured visit to its timing budget.
+- **`pyclm pulse <dir>`** fires whole-field and bar pulses through the DMD at
+  one position for a person to watch, for rigs whose camera cannot see the
+  stimulation light.
+- **`pyclm pick <scout> --n WELL=N ...`** proposes fields from a scout by
+  blurring one channel (no segmentation): confluent tiles of typical, even
+  density, apart; writes `picks/picks.png` and tables, and reports wells
+  that come up short.
+- **`pyclm lag <dir> --order ...`** stops experiments in an approved order
+  while a run keeps falling behind; report only without `--act`.
+- **Plugin 0.4.0:** `pyclm-run` asks on a project's first run whether to
+  write ImageJ stacks and whether imaging light could activate the tool
+  before the first scout, and prescribes `pyclm pick`, `pyclm timing`,
+  `pyclm pulse` and `pyclm lag`; bring-up lists `pfs_keep` and what to do
+  when the camera cannot see the stimulation light.
+
+### Earlier in this release
+
 Fixes and changes from the first PyCLM setup outside the Toettcher lab
 (Hughes lab, 2026-12-04).
 
