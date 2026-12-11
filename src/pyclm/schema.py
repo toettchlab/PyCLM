@@ -603,8 +603,10 @@ class ScheduleConfig(Strict):
 class OutputConfig(Strict):
     """``[output]`` of ``pyclm_config.toml``."""
 
-    format: Literal["ome-zarr", "hdf5"] = Field(
-        "ome-zarr", description="storage format"
+    format: Literal["ome-zarr"] = Field(
+        "ome-zarr",
+        description="storage format (HDF5 writing was removed in 1.3.0; "
+        "pyclm.io still reads HDF5 runs)",
     )
     pattern_policy: Literal["on_change", "imaging", "none"] = Field(
         "on_change",
@@ -615,6 +617,16 @@ class OutputConfig(Strict):
     export_imagej: bool = Field(
         True, description="write ImageJ hyperstacks when the run ends"
     )
+
+    @field_validator("format", mode="before")
+    @classmethod
+    def _hdf5_removed(cls, value):
+        if value == "hdf5":
+            raise ValueError(
+                'PyCLM 1.3.0 no longer writes HDF5; set format = "ome-zarr" or '
+                "remove the line (old HDF5 runs can still be read and exported)"
+            )
+        return value
 
 
 class AcquisitionConfig(Strict):

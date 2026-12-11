@@ -21,6 +21,18 @@
 Fixes and changes from the first PyCLM setup outside the Toettcher lab
 (Hughes lab, 2026-12-04).
 
+- **Removed: HDF5 writing (1.3.0).** PyCLM writes OME-Zarr only. The HDF5
+  writer (`HDF5WriterV1`, `core/storage/hdf5_v1.py`) is gone, and
+  `[output] format = "hdf5"` in `pyclm_config.toml` is now an error that says
+  to use `"ome-zarr"` (the default; leaving the line out is enough). The live
+  viewer (`pyclm gui`, `run --gui`) no longer opens `.hdf5` files, and the
+  `gui/debug_viewer.py` HDF5 script is removed. Reading old runs is kept:
+  `pyclm.io.open` / `find_experiments` (new `hdf5=False` to leave them out),
+  `pyclm export` / `convert_hdf5s`, and `make_tif` still read format 1, and a
+  run written by the old writer (`tests/resources/hdf5_format1/`) keeps that
+  tested. `pyclm check` no longer reports the grid-needs-zarr error, and the
+  dry-run tests check zarr stores. h5py stays a dependency for reading.
+
 - **Fixed: a late pattern could show another experiment's light.** When the
   SLM buffer did not answer within 5 s, the microscope kept whatever pattern
   was on the DMD, even one made for another experiment, so an unlit position

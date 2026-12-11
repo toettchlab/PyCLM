@@ -1,9 +1,10 @@
 """
 Storage formats: cadence grouping, the OME-Zarr writer end to end, the
-pyclm.io readers for both formats, and ImageJ export.
+pyclm.io readers for both formats (HDF5 from a stored file), and ImageJ export.
 """
 
 import json
+from pathlib import Path
 from threading import Event
 
 import numpy as np
@@ -14,7 +15,7 @@ from helpers import FakeImageSource, make_experiment, make_plan, make_schedule
 import pyclm.io as pio
 from pyclm.core.datatypes import AcquisitionData, SegmentationData, StimulationData
 from pyclm.core.events import AcquisitionEvent
-from pyclm.core.storage import HDF5WriterV1, OMEZarrWriter, cadence_groups, make_writer
+from pyclm.core.storage import OMEZarrWriter, cadence_groups, make_writer
 from pyclm.core.virtual_microscope.simulated_core import SimulatedMicroscopeCore
 from pyclm.core.writer_process import WriterProcess
 
@@ -240,51 +241,53 @@ def test_export_imagej_from_zarr(tmp_path):
     assert meta["unit"] == "um"
 
 
-# ------------------------------------------------------------- hdf5 v1 through the same reader
+# ------------------------------------------------------------- hdf5 v1 (read only)
+# tests/resources/hdf5_format1/exp.00.hdf5 was written by HDF5WriterV1 of PyCLM
+# 1.2 before the writer was removed (see the README next to it).
+HDF5_FIXTURE = Path(__file__).parent / "resources" / "hdf5_format1" / "exp.00.hdf5"
+
+
 def test_hdf5_v1_reader_and_export(tmp_path):
-    exp_cfg = make_experiment("exp.00", every_t=2, stim_every_t=1)
-    exp_cfg.stimulation.save = False
-    plan = make_plan(make_schedule([exp_cfg], steps=4))
-    core = core_with()
-    writer = HDF5WriterV1()
-    writer.open(plan, core, tmp_path, AFFINE, SLM)
-    for t in range(4):
-        writer.write_frame(
-            acquire(
-                plan,
-                "exp.00",
-                t,
-                "DMD",
-                np.zeros((16, 16), np.uint16),
-                np.full(SLM, 5, np.uint8),
-                "p",
-            )
-        )
-        if t % 2 == 0:
-            writer.write_frame(
-                acquire(plan, "exp.00", t, "545", np.full((16, 16), t + 1, np.uint16))
-            )
-    writer.close()
+    import shutil
 
     import h5py
+    import tifffile
 
-    with h5py.File(tmp_path / "exp.00.hdf5", "r", swmr=True) as f:
-        assert f["00000/stim_aq/dmd"].compression == "gzip"  # patterns compress ~50x
-        assert f["00000/channel_545/data"].compression is None
+    from pyclm.convert_hdf5s import get_binning_from_metadata, make_tif
 
-    exp = pio.open(tmp_path / "exp.00.hdf5")
+    path = tmp_path / HDF5_FIXTURE.name
+    shutil.copy(HDF5_FIXTURE, path)
+
+    with h5py.File(path, "r", libver="latest", swmr=True) as f:
+        assert f.attrs["plan_format"] == 1
+        assert f["00000/stim_aq/dmd"].compression == "gzip"
+        assert get_binning_from_metadata(f, "channel_545") == 2
+
+    assert pio.find_experiments(tmp_path) == [path]
+    assert pio.find_experiments(tmp_path, hdf5=False) == []
+
+    exp = pio.open(path)
     assert exp.format == 1
+    assert exp.name == "exp.00"
     g = exp.groups["imaging_545"]
     assert g.every_t == 2
     assert g.acquired() == [0, 1]
+    assert g.global_t(1) == 2
     assert g.frame(1, "545").max() == 3
     assert exp.pattern_at(3).max() == 5
     assert exp.current_t == 3
-    [path] = pio.export_imagej(exp, tmp_path / "export")
-    import tifffile
-
-    assert tifffile.imread(path).shape == (2, 2, 16, 16)  # raw + pattern overlay
+    np.testing.assert_array_equal(exp.affine_transform, AFFINE)
+    [out] = pio.export_imagej(exp, tmp_path / "export")
+    assert tifffile.imread(out).shape == (2, 2, 8, 8)  # raw + pattern overlay
     exp.close()
+
+    make_tif(str(path), at=AFFINE.astype(float), chan="channel_545")
+    assert (tmp_path / "exp.00_channel_545_patterns.tif").exists()
+
+
+def test_make_writer_refuses_hdf5():
+    with pytest.raises(ValueError, match="no longer writes HDF5"):
+        make_writer("hdf5")
 
 
 # ------------------------------------------------------ writer process delegates to the writer
@@ -375,28 +378,6 @@ def test_zarr_tracks_layout_readback_and_export(tmp_path):
     assert stack[1, 2, 3, 3] == 10
 
 
-def test_hdf5_v1_drops_tracks_with_one_warning(tmp_path, caplog):
-    import logging
-
-    from pyclm.core.datatypes import TrackingData
-
-    exp = make_experiment("exp.00")
-    plan = make_plan(make_schedule([exp], steps=2))
-    writer = HDF5WriterV1()
-    writer.open(plan, core_with(), tmp_path, AFFINE, SLM, routing={"routes": {}})
-    raw = acquire(plan, "exp.00", 0, "545", np.ones((16, 16), np.uint16))
-    with caplog.at_level(logging.WARNING):
-        writer.write_tracks(TrackingData(raw.event, np.zeros((16, 16), np.uint32), []))
-        writer.write_tracks(TrackingData(raw.event, np.zeros((16, 16), np.uint32), []))
-    writer.close()
-
-    assert caplog.text.count("does not store tracks") == 1
-    import h5py
-
-    with h5py.File(tmp_path / "exp.00.hdf5", "r") as f:
-        assert json.loads(f.attrs["routing"]) == {"routes": {}}
-
-
 def test_zarr_named_segmentations_layout_readback_and_export(tmp_path):
     """Two [segmentation] tables of one channel: one label image each, read back by name, exported as two label sets."""
     import tifffile
@@ -446,30 +427,6 @@ def test_zarr_named_segmentations_layout_readback_and_export(tmp_path):
     stack = tifffile.imread(paths[0])
     assert stack.shape[1] == 4  # raw, segmentation, nuclei, pattern overlay
     assert stack[0, 2].max() == 2
-
-
-def test_hdf5_v1_drops_named_segmentations_with_one_warning(tmp_path, caplog):
-    import logging
-
-    exp = make_experiment("exp.00", every_t=1, segmentation_method="cellpose")
-    plan = make_plan(make_schedule([exp], steps=2))
-    writer = HDF5WriterV1()
-    writer.open(plan, core_with(), tmp_path)
-    raw = acquire(plan, "exp.00", 0, "545", np.zeros((16, 16), np.uint16))
-    writer.write_frame(raw)
-    with caplog.at_level(logging.WARNING):
-        for _ in range(2):
-            writer.write_labels(
-                SegmentationData(raw.event, np.ones((16, 16), np.uint16), "nuclei")
-            )
-        writer.write_labels(SegmentationData(raw.event, np.ones((16, 16), np.uint16)))
-    writer.close()
-    assert caplog.text.count("stores only the default segmentation") == 1
-    with pio.open(tmp_path / "exp.00.hdf5") as data:
-        grp = data.groups["imaging_545"]
-        assert grp.label_names == ("segmentation",)
-        assert grp.labels(0, "545").max() == 1
-        assert grp.labels(0, "545", "nuclei") is None
 
 
 def test_zarr_metadata_write_retries_on_a_windows_sharing_violation(

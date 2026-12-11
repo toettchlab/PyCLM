@@ -127,7 +127,7 @@ reapply_camera_settings = false  # true: set exposure and binning before every f
 
 # Optional. How data is stored and exported.
 [output]
-format = "ome-zarr"          # "ome-zarr" (default) or "hdf5" (PyCLM's original layout)
+format = "ome-zarr"          # the only format written
 pattern_policy = "on_change" # ome-zarr only: store each distinct pattern once ("on_change"),
                              # only at timepoints with a saved imaging frame ("imaging"),
                              # or not at all ("none"); stored in camera and DMD coordinates
@@ -464,7 +464,7 @@ Shutter = "Open"
 [imaging]
 exposure = 50       # exposure time in milliseconds
 every_t = 1         # acquire every N timepoints (1 = every timepoint)
-save = true         # write to HDF5
+save = true         # write to the output store
 binning = 1         # camera binning (1, 2, or 4)
 
 [imaging.config_groups]
@@ -562,9 +562,9 @@ PyCLM writes output files alongside the configuration files:
 
 ```
 experiment_dir/
-├── feedback_ctrl.pos1.hdf5        # or feedback_ctrl.pos1.zarr/ with format = "ome-zarr"
-├── feedback_ctrl.pos2.hdf5
-├── open_loop.pos1.hdf5
+├── feedback_ctrl.pos1.zarr/
+├── feedback_ctrl.pos2.zarr/
+├── open_loop.pos1.zarr/
 ├── feedback_ctrl.pos1_imaging.tif # ImageJ hyperstacks, exported when the run ends
 ├── frames.parquet / frames.csv    # (ome-zarr) one row per frame and stimulation event
 ├── plan.useq.yaml                 # the acquisition plan PyCLM derived from your files
@@ -574,7 +574,7 @@ experiment_dir/
 `plan.useq.yaml` is a [useq-schema](https://pymmcore-plus.github.io/useq-schema/)
 `MDASequence` describing every position, channel, exposure and the timing,
 plus PyCLM's own settings under `metadata.pyclm`. It is also stored inside
-each HDF5 file. Keep it with the data: it is the exact record of what was
+each output store. Keep it with the data: it is the exact record of what was
 scheduled.
 
 ---
@@ -667,7 +667,7 @@ run_pyclm(
 )
 ```
 
-The experiment can be aborted at any time with `Ctrl+C`. Data already written to HDF5 is not lost.
+The experiment can be aborted at any time with `Ctrl+C`. Data already written is not lost.
 
 ---
 

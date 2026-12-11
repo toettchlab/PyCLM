@@ -1,6 +1,6 @@
 """
 AcquisitionPlan: enumeration against the scheduling rules PyCLM has always
-used, event order and timing offsets, routing flags, YAML round trip, HDF5
+used, event order and timing offsets, routing flags, YAML round trip, storage
 paths from the index, expected datasets, z-readiness, and the timing budget.
 """
 
@@ -180,7 +180,7 @@ def test_yaml_round_trip(tmp_path):
     assert loaded_bare.pattern_lcm("exp.00") == plan.pattern_lcm("exp.00")
 
 
-def test_hdf5_paths_from_index():
+def test_storage_group_paths_from_index():
     assert storage_group("545", False) == "channel_545"
     assert storage_group("DMD", True) == "stim_aq"
     assert rel_path({"t": 12, "p": "x", "c": "545"}, False) == "00012/channel_545/"

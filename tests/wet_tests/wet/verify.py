@@ -114,30 +114,6 @@ def verify_02(directory: Path):
     return rows
 
 
-def verify_03(directory: Path):
-    import h5py
-
-    rows = [_done(directory)]
-    files = [p for p in _stores(directory) if p.suffix == ".hdf5"]
-    rows.append(("HDF5 files written", bool(files), ", ".join(p.name for p in files)))
-    for path in files:
-        with h5py.File(path, "r", swmr=True) as f:
-            t = int(f["current_t_index"][()])
-            dmd = [k for k in f if k.isdigit() and "stim_aq/dmd" in f[k]]
-            comp = f[f"{dmd[0]}/stim_aq/dmd"].compression if dmd else None
-            rows.append(
-                (f"{path.name}: timepoints complete", t == 3, f"current_t_index {t}")
-            )
-            rows.append(
-                (
-                    f"{path.name}: dmd datasets compressed",
-                    comp == "gzip",
-                    f"compression {comp}",
-                )
-            )
-    return rows
-
-
 def verify_04(directory: Path):
     rows = [_done(directory)]
     for store in _stores(directory):

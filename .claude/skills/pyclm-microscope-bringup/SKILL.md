@@ -186,7 +186,7 @@ Every field is documented in `documentation/first_time_setup.md`, §3.
     subclass as in `documentation/first_time_setup.md`, §4, and test it
     on one position before a long run.
 - `focus_device`: the Micro-Manager Z device, if it is not `ZDrive`.
-- `[output]`: `format` (`ome-zarr`, or `hdf5`), `pattern_policy`,
+- `[output]`: `format` (`ome-zarr`, the only format written), `pattern_policy`,
   `export_imagej`.
 
 **Check:** `pyclm check` reads the config with no errors and prints the
@@ -227,7 +227,7 @@ mover does, so slow positions show up in `log.log`.
 ## 6. The release checks
 
 `tests/wet_tests/` in a clone holds the scripted hardware tests. See its
-README, then `uv run wet list` there. Run `01_environment` to `03_hdf5`
+README, then `uv run wet list` there. Run `01_environment` and `02_open_loop_bar`
 on a new scope before trusting a long experiment. Item 02 expects a focus
 lock per position; on a rig without one, set `position_mover = "basic"`
 in its `config_template.toml` and say so in the report.

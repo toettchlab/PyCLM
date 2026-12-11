@@ -275,7 +275,7 @@ def test_pyclm_config_shape_and_output_choices(tmp_path):
     cfg = PyclmConfig.from_file(RESOURCES / "tomls" / "pyclm_config.toml")
     assert cfg.affine.shape == (2, 3)
     assert cfg.slm_shape == (1140, 912)
-    assert cfg.output.format == "hdf5"
+    assert cfg.output.format == "ome-zarr"
     assert cfg.focus_device == "ZDrive"
 
     text = 'config_path = "x.cfg"\naffine_transform = [[1, 0, 0]]\nslm_shape_h = 1\nslm_shape_w = 1\n'
@@ -288,6 +288,9 @@ def test_pyclm_config_shape_and_output_choices(tmp_path):
     [problem] = problems(PyclmConfig, tmp_path, text, "pyclm_config.toml")
     assert "[output] format" in problem
     assert "ome-zarr" in problem
+    text = text.replace('format = "tiff"', 'format = "hdf5"')
+    [problem] = problems(PyclmConfig, tmp_path, text, "pyclm_config.toml")
+    assert "no longer writes HDF5" in problem
 
 
 def test_field_table_describes_every_key():

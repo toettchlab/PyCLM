@@ -48,10 +48,11 @@ experiment directory (keep `log.log`, `status.json`, `events.parquet`,
    "move+focus took" line per position per timepoint and no PFS timeout;
    `events.parquet` has no `z_correction` larger than a few µm. *Guards:
    `PFSPositionMover`, the `position_mover` config key.*
-5. **HDF5 format 1 still writes.** Item 3 again with `[output] format =
-   "hdf5"`, `steps = 4`: the file opens in the old analysis notebook, the
-   `dmd` datasets are gzip-compressed (`h5py` `.compression`), and
-   `current_t_index` reaches 3. *Guards: format 1 compatibility.*
+5. **HDF5 format 1 still reads.** 1.3.0 removed the HDF5 writer. Run
+   `pyclm export` on an HDF5 run from PyCLM 1.2 or earlier: the hyperstacks
+   are written and the pattern overlay lands on the lit cells.
+   `tests/resources/hdf5_format1/` covers the same in CI. *Guards: format 1
+   read compatibility.*
 
 ## C. Closed loop
 

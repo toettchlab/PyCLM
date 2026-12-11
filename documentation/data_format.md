@@ -1,36 +1,37 @@
 # Data format and export
 
 PyCLM writes one output per experiment (one per imaging position) while the
-run is in progress, so nothing is lost if a run is aborted. Two storage
-formats are available, selected in `pyclm_config.toml`:
+run is in progress, so nothing is lost if a run is aborted. Runs are written
+as OME-Zarr; `pyclm_config.toml` sets what is stored:
 
 ```toml
 [output]
-format = "ome-zarr"          # "ome-zarr" (default) or "hdf5"
+format = "ome-zarr"          # the only format written (since 1.3.0)
 pattern_policy = "on_change" # ome-zarr only: "on_change", "imaging", or "none"
 export_imagej = true         # write ImageJ hyperstacks when the run ends
 ```
 
-| | `ome-zarr` (format 3) | `hdf5` (format 1) |
-|---|---|---|
-| Output per experiment | `<experiment>.zarr/` folder | `<experiment>.hdf5` file |
-| Opens without PyCLM in | Fiji, napari, QuPath, Python (`zarr`, `dask`) | Python (`h5py`) only; layout is PyCLM-specific |
-| Live viewing during a run | Yes (`--gui`, or napari on the folder) | Yes (`--gui`, via SWMR) |
-| Compression | zstd per frame | none |
-| Skipped timepoints | Cost nothing on disk | Pre-allocated empty datasets |
-| Tracking output | `labels/tracks` + `tracks.parquet` | Not stored |
-| Standard | [OME-NGFF 0.4](https://ngff.openmicroscopy.org/0.4/) on zarr v2 | PyCLM's original layout |
+| | `ome-zarr` (format 3) |
+|---|---|
+| Output per experiment | `<experiment>.zarr/` folder |
+| Opens without PyCLM in | Fiji, napari, QuPath, Python (`zarr`, `dask`) |
+| Live viewing during a run | Yes (`--gui`, or napari on the folder) |
+| Compression | zstd per frame |
+| Skipped timepoints | Cost nothing on disk |
+| Tracking output | `labels/tracks` + `tracks.parquet` |
+| Standard | [OME-NGFF 0.4](https://ngff.openmicroscopy.org/0.4/) on zarr v2 |
 
-`ome-zarr` is the default; `hdf5` is PyCLM's original layout and remains
-available. Both formats are read by the same tools
-(`pyclm.io`, `convert_hdf5s`, the live GUI), and files written by older
-PyCLM versions stay readable.
+PyCLM up to 1.2 could also write its original HDF5 layout (format 1,
+`format = "hdf5"`). 1.3.0 removed that writer; `format = "hdf5"` is now an
+error. Old HDF5 runs stay readable with `pyclm.io` and `pyclm export`
+([The HDF5 layout](#the-hdf5-layout-format-1-read-only)); the live viewer
+opens OME-Zarr only.
 
 ## What an experiment directory contains after a run
 
 ```
 experiment_dir/
-├── bar10.pos1.zarr/          # one store per experiment (or bar10.pos1.hdf5)
+├── bar10.pos1.zarr/          # one store per experiment
 ├── bar025.pos1.zarr/
 ├── bar10.pos1_imaging.tif    # ImageJ hyperstacks, exported when the run ends
 ├── bar025.pos1_imaging.tif
@@ -269,7 +270,8 @@ patterns = store["patterns/camera/0"] # (N, H, W) as the method returned them; p
 info = store.attrs["pyclm"]        # plan YAML, groups, affine transform, ...
 ```
 
-**Python, with PyCLM.** `pyclm.io` reads both formats behind one API and
+**Python, with PyCLM.** `pyclm.io` reads both formats (OME-Zarr and old
+HDF5 runs) behind one API and
 resolves the bookkeeping for you:
 
 ```python
@@ -302,9 +304,10 @@ archiving, zip the folder; `zarr` can read a zipped store directly.
 store, the rest copied as is, and a manifest that the copy is checked
 against ([The pyclm command](command_line.md)).
 
-## The HDF5 layout (format 1)
+## The HDF5 layout (format 1, read only)
 
-The original layout, one SWMR file per experiment:
+The original layout, one SWMR file per experiment, written by PyCLM up to
+1.2. PyCLM 1.3.0 reads it but no longer writes it:
 
 ```
 bar10.pos1.hdf5
@@ -342,7 +345,8 @@ pixel size set for ImageJ, and channels in this order:
 **Automatically.** With `export_imagej = true` (the default) the stacks are
 written into the experiment directory when the run ends.
 
-**From the command line**, for a finished directory in either format:
+**From the command line**, for a finished directory (OME-Zarr, or HDF5 from
+PyCLM up to 1.2):
 
 ```bash
 pyclm export path/to/experiment_dir
