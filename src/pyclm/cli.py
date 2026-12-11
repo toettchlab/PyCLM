@@ -5,6 +5,7 @@ The ``pyclm`` command.
 
     pyclm run <dir> [--config FILE] [--dry] [--gui | --detached [--wait-s S]] [--no-check | --force]
     pyclm watch <dir> [--every-s S] [--once] [--images] [--on-flag CMD] [--then CMD]
+    pyclm lag <dir> --order EXP [EXP ...] [--act] [--threshold-s S] [--rounds N]
     pyclm check <dir> [--config FILE] [--mm-config FILE] [--dry] [--fix]
     pyclm preview <dir> <experiment> (--image FILE | --snap) [--config FILE] [--out DIR] [--t N | --t A:B[:STEP]]
     pyclm export <dir> [channels ...] [--config FILE] [--movies [--fps N] [--scale X] [--split]]
@@ -33,6 +34,7 @@ COMMANDS = (
     "gui",
     "new",
     "watch",
+    "lag",
     "pack",
     "stitch",
 )
@@ -222,6 +224,49 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_watch)
 
     p = sub.add_parser(
+        "lag",
+        help="stop experiments, in an approved order, while a run keeps falling behind",
+    )
+    p.add_argument("directory")
+    p.add_argument(
+        "--order",
+        nargs="+",
+        required=True,
+        help="experiments that may be stopped, first named first; no others are",
+    )
+    p.add_argument(
+        "--act",
+        action="store_true",
+        help="write the stop commands; without it, only report what it would do",
+    )
+    p.add_argument(
+        "--threshold-s",
+        type=float,
+        default=120.0,
+        help="act only above this lag (default 120 s)",
+    )
+    p.add_argument(
+        "--rounds",
+        type=int,
+        default=3,
+        help="and only if the lag grew over this many rounds (default 3)",
+    )
+    p.add_argument(
+        "--round-s",
+        type=float,
+        default=None,
+        help="length of a round (default: the schedule's interval)",
+    )
+    p.add_argument("--poll-s", type=float, default=30.0, help="status reads (30 s)")
+    p.add_argument(
+        "--cooldown",
+        type=int,
+        default=2,
+        help="rounds to wait after a stop before another (default 2)",
+    )
+    p.set_defaults(func=cmd_lag)
+
+    p = sub.add_parser(
         "pack", help="copy a finished run as a few zip files, with a checked manifest"
     )
     p.add_argument("directory", help="the run, or the copy with --verify / --unpack")
@@ -396,6 +441,21 @@ def cmd_watch(args) -> int:
         out=Path(args.out) if args.out else None,
     )
     return watch(Path(args.directory), settings, once=args.once)
+
+
+def cmd_lag(args) -> int:
+    from .lag import LagSettings, run_lag
+
+    settings = LagSettings(
+        order=list(args.order),
+        act=args.act,
+        threshold_s=args.threshold_s,
+        rounds=args.rounds,
+        round_s=args.round_s,
+        poll_s=args.poll_s,
+        cooldown=args.cooldown,
+    )
+    return run_lag(Path(args.directory), settings)
 
 
 def cmd_check(args) -> int:
