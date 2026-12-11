@@ -385,6 +385,11 @@ class MicroscopeProcess(BaseProcess):
             f"{self.shutter_exposures} stimulation(s) by shutter, "
             f"{self.skipped_acquisitions} blank stimulation(s) skipped"
             + self._hold_summary()
+            + (
+                f"; {self.late_blanks} late pattern(s) replaced by a blank one"
+                if self.late_blanks
+                else ""
+            )
         )
 
     # ----------------------------------------------------- held illumination
@@ -482,11 +487,6 @@ class MicroscopeProcess(BaseProcess):
             f"; held light interrupted for {self.hold_dark_s:.1f} s of "
             f"{total:.1f} s ({100 * (1 - self.hold_dark_s / total):.1f}% lit), "
             f"{self.hold_relights} relight(s)"
-            + (
-                f"; {self.late_blanks} late pattern(s) replaced by a blank one"
-                if self.late_blanks
-                else ""
-            )
         )
 
     def handle_config_update(self, config_groups: list[ConfigGroup]):
