@@ -406,11 +406,17 @@ def test_pfs_keep_lock_moves_only_xy_when_locked_at_the_offset():
     mover = PFSKeepLockMover()
     first = MicroscopePosition(1.0, 2.0, 3.0, extras={"PFSOffset": 10025.0})
     mover.move_to(first, core)  # PFS off at the start: full move
-    assert core.z_moves and core.offsets == [10025.0] and core.maintenance == ["On"]
+    assert core.z_moves
+    assert core.offsets == [10025.0]
+    assert core.maintenance == ["On"]
     core.z_moves.clear(), core.offsets.clear(), core.maintenance.clear()
-    mover.move_to(MicroscopePosition(5.0, 6.0, 3.0, extras={"PFSOffset": 10025.0}), core)
+    mover.move_to(
+        MicroscopePosition(5.0, 6.0, 3.0, extras={"PFSOffset": 10025.0}), core
+    )
     assert core.getXYPosition() == (5.0, 6.0)
-    assert core.z_moves == [] and core.offsets == [] and core.maintenance == []
+    assert core.z_moves == []
+    assert core.offsets == []
+    assert core.maintenance == []
 
 
 def test_pfs_keep_lock_full_move_at_another_offset_or_lost_lock():
@@ -419,17 +425,22 @@ def test_pfs_keep_lock_full_move_at_another_offset_or_lost_lock():
     core = _MoveCountingCore(FakeImageSource((16, 16)))
     mover = PFSKeepLockMover()
     mover.KEEP_LOCK_S = 0.05
-    mover.move_to(MicroscopePosition(1.0, 2.0, 3.0, extras={"PFSOffset": 10025.0}), core)
+    mover.move_to(
+        MicroscopePosition(1.0, 2.0, 3.0, extras={"PFSOffset": 10025.0}), core
+    )
     core.z_moves.clear(), core.offsets.clear()
     mover.move_to(MicroscopePosition(1.0, 2.0, 3.0, extras={"PFSOffset": 9725.0}), core)
-    assert core.offsets == [9725.0] and core.z_moves
+    assert core.offsets == [9725.0]
+    assert core.z_moves
 
     core.z_moves.clear()
     real_xy = core.setXYPosition
 
     def xy_drops_lock(x, y):  # the lock does not come back after the xy move
         real_xy(x, y)
-        SimulatedMicroscopeCore.setProperty(core, "PFS", "PFS Status", "0000000000000000")
+        SimulatedMicroscopeCore.setProperty(
+            core, "PFS", "PFS Status", "0000000000000000"
+        )
 
     core.setXYPosition = xy_drops_lock
     mover.move_to(MicroscopePosition(7.0, 8.0, 3.0, extras={"PFSOffset": 9725.0}), core)
