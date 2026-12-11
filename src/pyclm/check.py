@@ -1066,7 +1066,14 @@ def check_directory(
             plan = None
         if plan is not None:
             settle = config.settle_time_seconds if config is not None else 1.0
-            over = plan.over_budget(settle_s=settle)
+            # a visit time measured by `pyclm timing` in this directory, if any
+            from .scope_tools import load_visits
+
+            visits = load_visits(directory) or {}
+            measured = "median_s" in visits
+            move = float(visits.get("median_s") or 0.0)
+            moved = f", visit {move:.2f} s from pyclm timing" if measured else ""
+            over = plan.over_budget(settle_s=settle, move_s=move)
             if over:
                 worst_t, worst = max(over, key=lambda item: item[1])
                 report.warning(
@@ -1074,7 +1081,26 @@ def check_directory(
                     "[timing]",
                     f"{len(over)} of {plan.timepoints} timepoints are estimated to take longer "
                     f"than the {plan.interval_s:g} s interval (worst t={worst_t}: {worst:.1f} s "
-                    f"with settle time {settle:g} s); acquisitions will run late",
+                    f"with settle time {settle:g} s{moved}); acquisitions will run late",
+                )
+            elif measured and plan.timepoints:
+                busiest = max(
+                    plan.estimate_timepoint_s(t, settle, move)
+                    for t in range(plan.timepoints)
+                )
+                report.info(
+                    SCHEDULE_NAME,
+                    "[timing]",
+                    f"busiest timepoint about {busiest:.0f} s of the "
+                    f"{plan.interval_s:g} s interval "
+                    f"({100 * busiest / plan.interval_s:.0f}%{moved})",
+                )
+            elif not dry:
+                report.info(
+                    SCHEDULE_NAME,
+                    "[timing]",
+                    "stage moves and focus are not in this estimate; "
+                    "`pyclm timing` measures them on this microscope",
                 )
             counts: dict[str, int] = {}
             for ds in plan.expected_datasets():
