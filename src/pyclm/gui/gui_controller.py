@@ -378,7 +378,7 @@ class LiveExperiment:
         for group, channel in self.requested:
             g = self.exp.groups[group]
             shape = g.shape if g.shape != (0, 0) else (1, 1)
-            n_t = self._n_t(g)
+            n_t = 1  # the time axis grows as frames arrive, never ahead of the run
             gkey = self.gkeys.setdefault(
                 group, stacks.group_key(group, g.every_t, g.t_delay)
             )
@@ -387,7 +387,7 @@ class LiveExperiment:
             if self.exp.affine_transform is not None and channel == firsts[group]:
                 for k, dmd in enumerate(self.dmds):
                     ps = stacks.pattern(gkey, g.every_t, g.t_delay, shape, dmd, k, n_t)
-                    ps.add_position(index, self._pattern_source(g, k))
+                    ps.add_position(index, self._pattern_source(g, k, stack))
             for hook in hooks:
                 wanted = hook.channel if hook.channel else firsts[group]
                 if wanted == channel:
@@ -417,8 +417,12 @@ class LiveExperiment:
 
         return source
 
-    def _pattern_source(self, g, k: int):
+    def _pattern_source(self, g, k: int, frames: ChannelStack):
         def source(i):
+            # only beside a frame that exists: the pattern in force at a later
+            # timepoint is the current one, which has not been shown there yet
+            if (self.index, i) not in frames.loaded:
+                return None
             planes = self._pattern_planes(g, i)
             if planes is None:
                 return None

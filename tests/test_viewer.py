@@ -273,3 +273,55 @@ def test_viewer_hooks_discovery_snapshot(two_positions):
     assert "D3 MEKi" not in out["map_texts"]
     assert out["toml_problem"]
     assert out["whole_shape"][1] > 1000  # the window with its dock, not the canvas
+
+
+@pytest.fixture
+def half_written(tmp_path):
+    """A run stopped partway: 2 of 6 timepoints written, imaging every timepoint."""
+    a = make_experiment("a.00", every_t=1, stim_every_t=1)
+    plan = make_plan(make_schedule([a], steps=6))
+    writer = OMEZarrWriter()
+    writer.open(plan, core_with(), tmp_path, AFFINE, SLM)
+    for t in range(2):
+        pat = np.full(SLM, 1, np.uint8)
+        writer.write_frame(
+            acquire(plan, "a.00", t, "DMD", np.full((16, 16), 9, np.uint16), pat, "p")
+        )
+        writer.write_frame(
+            acquire(plan, "a.00", t, "545", np.full((16, 16), 10 + t, np.uint16))
+        )
+    writer.close()
+    return tmp_path
+
+
+PARTIAL_SCENARIO = r"""
+import json, sys
+from pathlib import Path
+from pyclm.gui.gui_controller import ViewerApp
+
+d = Path(sys.argv[1])
+app = ViewerApp([(str(d / "a.00.zarr"), "imaging/545")], None, d, show=False)
+app.refresh()
+stack = app.stacks.channels["imaging/545"]
+pattern = app.stacks.patterns["imaging/pattern"]
+out = {
+    "shape": list(stack.data.shape),
+    "pattern_shape": list(pattern.data.shape),
+    "t_range": app.viewer.dims.range[1].stop,
+    "pattern_at_written": int(pattern.data.plane(0, 1).max()),
+}
+# a pattern source is never asked ahead of its frame; if it were, it is blank
+out["pattern_ahead"] = int(pattern.data.sources[0](4) is not None)
+app.close()
+app.viewer.close()
+print("RESULT " + json.dumps(out))
+"""
+
+
+def test_viewer_never_shows_time_ahead_of_the_run(half_written):
+    out = run_scenario(half_written, PARTIAL_SCENARIO)
+    assert out["shape"][:2] == [1, 2]  # two timepoints written, not the six planned
+    assert out["pattern_shape"][:2] == [1, 2]
+    assert out["t_range"] == 1.0
+    assert out["pattern_at_written"] > 0
+    assert out["pattern_ahead"] == 0
