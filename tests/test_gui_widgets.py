@@ -165,3 +165,63 @@ def test_light_window_from_the_experiment_file(tmp_path):
     assert light_window(tmp_path, "plain", 60.0) is None
     assert light_window(tmp_path, "missing", 60.0) is None
     assert light_window(tmp_path, "bar", None) is None
+
+
+def test_saturation_full_scale_plateau_and_clean():
+    import numpy as np
+
+    from pyclm.gui.readouts import clock_text, saturation
+
+    a = np.full((64, 64), 1000, np.uint16)
+    assert saturation(a) is None  # flat: not clipped
+    a[0, 0] = 65535
+    s = saturation(a)
+    assert s.reason == "full scale"
+    assert s.count == 1
+    b = np.random.default_rng(0).integers(500, 2000, (64, 64)).astype(np.uint16)
+    b[:5, :5] = 51500  # an EM-gain ceiling below full scale
+    s = saturation(b)
+    assert s.reason == "plateau"
+    assert s.value == 51500
+    assert s.count == 25
+    assert "25 px saturated" in s.text("545")
+    b[:5, :5] = 2100  # a few bright pixels of an ordinary frame
+    assert saturation(b) is None
+    assert saturation(np.zeros((4, 4), np.float32)) is None
+    assert (
+        clock_text(40, 300.0, "2026-12-11T14:32:05.120") == "t 40  3 h 20 min  14:32:05"
+    )
+    assert clock_text(3, None, None) == "t 3"
+    assert clock_text(None, 60.0, None) == ""
+
+
+def test_notes_in_viewer_toml(tmp_path):
+    from pyclm.gui.plate_map import read
+
+    (tmp_path / "viewer.toml").write_text(
+        '[[notes]]\ntext = "focus lost"\nposition = "a.00"\nt = 4\nuntil_t = 6\n'
+        '[[notes]]\ntext = "everywhere"\n'
+        '[[notes]]\ntext = "bad"\nuntil_t = 3\n'
+        '[[notes]]\nposition = "x"\n'
+    )
+    ann = read(tmp_path / "viewer.toml")
+    assert [n.text for n in ann.notes] == ["focus lost", "everywhere"]
+    assert len(ann.problems) == 2  # until_t without t; no text
+    assert [n.text for n in ann.notes_at("a.00", 5)] == ["focus lost", "everywhere"]
+    assert [n.text for n in ann.notes_at("a.00", 7)] == ["everywhere"]
+    assert [n.text for n in ann.notes_at("b.00", 5)] == ["everywhere"]
+    assert [n.text for n in ann.notes_of("a.00")] == ["focus lost"]
+
+
+def test_timeline_note_ticks(app):
+    from pyclm.gui.plate_map import Note
+
+    tl = Timeline()
+    tl.resize(408, 60)
+    tl.set_run(100, 60.0)
+    tl.set_notes([Note("a", t=50), Note("b"), Note("c", t=10, until_t=20)])
+    assert [n.text for n in tl.notes] == ["a", "c"]  # one without t: no tick
+    assert [n.text for n in tl.notes_near(4 + 400 * 50.5 / 100)] == ["a"]
+    assert [n.text for n in tl.notes_near(4 + 400 * 15 / 100)] == ["c"]
+    assert tl.notes_near(4 + 400 * 80 / 100) == []
+    tl.grab()  # paints without error

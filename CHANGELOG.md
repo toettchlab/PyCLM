@@ -27,6 +27,13 @@
   auto-contrast uses the newest frame of every position together (robust
   percentiles) and moves only when the data change by over 20 %, so the
   image does not flicker as frames arrive.
+  `[[notes]]` in `viewer.toml` let an agent point at a timepoint or
+  position: a tick on the timeline, a dot on the minimap, a line on the
+  image. The image shows the clock (plan timepoint, time since the start,
+  time the frame was taken), a scale bar in µm, and a `SATURATED` line
+  with the pixel count when a frame on screen is clipped, including a
+  ceiling below full scale (EM gain); the status bar lists positions whose
+  newest frame is clipped.
 
 - **`[hooks]` in `pyclm_config.toml`.** `on_start` commands run before the
   microscope is loaded (a failure stops the run); `on_exit` commands run

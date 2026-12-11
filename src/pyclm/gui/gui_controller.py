@@ -41,7 +41,7 @@ from qtpy import QtCore, QtWidgets
 from pyclm import io as pyclm_io
 from pyclm.io.export import pattern_planes, slm_labels
 
-from . import custom, instance
+from . import custom, instance, readouts
 from .lazy import VirtualStack
 from .widgets import RunOverview, Timeline, TimelineRow, light_window
 
@@ -134,6 +134,30 @@ class ChannelStack:
     newest: tuple[int, int] | None = None
     channel: str = ""
     latest: dict[int, int] = field(default_factory=dict)  # position -> newest i
+    pixel_um: float | None = None  # set once the store reports it
+    _saturation: dict[tuple[int, int], object] = field(default_factory=dict)
+
+    def saturation(self, p: int, i: int):
+        """Clipped pixels in frame ``i`` of position ``p`` (``readouts.Saturation``), or None."""
+        key = (p, i)
+        if key not in self._saturation:
+            if key not in self.loaded:
+                return None  # not written: nothing to say, and nothing cached
+            plane = self.data.plane(p, i)
+            self._saturation[key] = (
+                None if plane is None else readouts.saturation(plane)
+            )
+            if len(self._saturation) > 4096:  # frames are final: just bound it
+                self._saturation.pop(next(iter(self._saturation)))
+        return self._saturation[key]
+
+    def index_at(self, t: float) -> int | None:
+        """The frame index napari shows at plan timepoint ``t``."""
+        n = self.data.n_t
+        if n <= 0:
+            return None
+        i = int(np.floor((t - self.t_delay) / max(self.every_t, 1) + 0.5))
+        return min(max(i, 0), n - 1)
 
     # auto-contrast moves only when the data move this far (fraction of the range)
     CONTRAST_TOLERANCE = 0.2
@@ -604,6 +628,27 @@ class LiveExperiment:
             return np.asarray(arr[i])
         return None
 
+    _clock_table = None
+    _clock: dict[int, str]
+
+    def completed_at(self, t: int) -> str | None:
+        """When the first frame of plan timepoint ``t`` was taken (frames table)."""
+        table = self.exp.frames
+        if table is None or "completed_at" not in table.column_names:
+            return None
+        if table is not self._clock_table:
+            self._clock_table = table
+            self._clock = {}
+            for row_t, kind, when in zip(
+                table["t"].to_pylist(),
+                table["kind"].to_pylist(),
+                table["completed_at"].to_pylist(),
+                strict=False,
+            ):
+                if when and kind != "stim_event" and row_t not in self._clock:
+                    self._clock[row_t] = when
+        return self._clock.get(int(t))
+
     def close(self):
         self.exp.close()
 
@@ -830,15 +875,69 @@ class ViewerApp:
             self.positions, [ann.display(p) for p in self.positions]
         )
         self.controls.select(self.current_position)
+        self.timeline.set_notes(ann.notes)
         self._show_overlay()
+
+    def viewed_t(self) -> int | None:
+        try:
+            return round(self.viewer.dims.point[1])
+        except Exception:
+            return None
+
+    def overlay_lines(self) -> list[str]:
+        """
+        What is written over the image: the position and its name, the
+        clock, clipped pixels in the frames on screen, and the notes of
+        viewer.toml for this position and timepoint.
+        """
+        if not self.positions:
+            return []
+        p = min(self.current_position, len(self.positions) - 1)
+        label = self.positions[p]
+        ann = self.overview.annotations
+        lines = [ann.display(label)]
+        t = self.viewed_t()
+        live = self.experiments[p] if p < len(self.experiments) else None
+        interval = None
+        if live is not None:
+            interval = next(
+                (g.interval_s for g in live.exp.groups.values() if g.interval_s), None
+            )
+        when = None
+        if live is not None and t is not None:
+            try:
+                when = live.completed_at(t)
+            except Exception as e:
+                logger.debug(f"clock: {e}")
+        clock = readouts.clock_text(t, interval, when)
+        if clock:
+            lines.append(clock)
+        if t is not None:
+            for stack in self.stacks.channels.values():
+                i = stack.index_at(t)
+                sat = None if i is None else stack.saturation(p, i)
+                if sat is not None:
+                    lines.append("SATURATED " + sat.text(stack.channel))
+        lines += [f"note: {n.text}" for n in ann.notes_at(label, t)]
+        return lines
+
+    def saturated_positions(self) -> dict[str, list[str]]:
+        """Channel -> positions whose newest frame is clipped."""
+        out: dict[str, list[str]] = {}
+        for stack in self.stacks.channels.values():
+            for p, i in sorted(stack.latest.items()):
+                if p < len(self.positions) and stack.saturation(p, i) is not None:
+                    names = out.setdefault(stack.channel, [])
+                    if self.positions[p] not in names:
+                        names.append(self.positions[p])
+        return out
 
     def _show_overlay(self) -> None:
         if not self.positions:
             return
-        label = self.positions[min(self.current_position, len(self.positions) - 1)]
         try:
             overlay = self.viewer.text_overlay
-            overlay.text = self.overview.annotations.display(label)
+            overlay.text = "\n".join(self.overlay_lines())
             overlay.visible = True
             overlay.font_size = 12
             overlay.color = "white"
@@ -927,8 +1026,8 @@ class ViewerApp:
             self._show_names()
         if self.discover:
             self._discover_outputs()
-        self.show_status()
         self._apply_fov()
+        self._apply_pixel_size()
         changed: set[ChannelStack] = set()
         for e in self.experiments:
             changed |= e.refresh()
@@ -937,6 +1036,8 @@ class ViewerApp:
             if stack.auto_contrast:
                 stack.reset_contrast(force=False)
         self._update_timeline(status)
+        self.show_status()
+        self._show_overlay()  # the clock and clipping of a frame that just arrived
         if self.controls.auto_contrast.isChecked() and not all(
             s.auto_contrast for s in self.stacks.channels.values()
         ):
@@ -1021,6 +1122,35 @@ class ViewerApp:
         self.overview.minimap.redraw()
         self._fov_applied = True
 
+    def _apply_pixel_size(self) -> None:
+        """Layers in µm once the stores report a pixel size: napari's scale bar uses it."""
+        for live in self.experiments:
+            for gname, g in live.exp.groups.items():
+                px = getattr(g, "pixel_size_um", None)
+                gkey = live.gkeys.get(gname)
+                if not px or gkey is None:
+                    continue
+                for stack in self.stacks.all():
+                    if stack.pixel_um is None and stack.key.startswith(f"{gkey}/"):
+                        stack.pixel_um = float(px)
+                        layer = stack.layer
+                        layer.scale = (1, stack.every_t, px, px)
+                        try:
+                            layer.units = ("", "", "um", "um")
+                        except Exception:  # an older napari: the bar says pixels
+                            pass
+                        self._scale_bar()
+
+    def _scale_bar(self) -> None:
+        try:
+            bar = self.viewer.scale_bar
+            bar.visible = True
+            bar.position = "bottom_right"
+            bar.box = True
+            bar.color = "white"
+        except Exception:
+            pass
+
     def show_status(self):
         """The status line (from status.json, written by the Manager) in napari's status bar."""
         try:
@@ -1032,6 +1162,9 @@ class ViewerApp:
                 f"viewer.toml: {p}" for p in self.overview.annotations.problems
             ]
             problems += [f"{h.name}: {h.error}" for h in self.hooks.layers if h.failed]
+            for channel, names in self.saturated_positions().items():
+                shown = ", ".join(names[:4]) + (" ..." if len(names) > 4 else "")
+                text += f" | {channel} saturated at {len(names)} position(s): {shown}"
             if problems:
                 text += " | " + "; ".join(problems)
             self.viewer.status = text

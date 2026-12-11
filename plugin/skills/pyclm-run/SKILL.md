@@ -185,6 +185,15 @@ true` so the minimap reads like the plate (the lab context's microscope note
 says which). Check it with
 `--snapshot view.png --whole-window`. The open viewer picks up changes.
 
+Tell the person things through the viewer as well as the thread: when you
+notice something at a timepoint or position (focus lost, a field dropped,
+a setting changed, an unlit control), add a `[[notes]]` entry to
+`viewer.toml` with `text`, and `position` and `t` (or `t` to `until_t`)
+where they apply. The viewer marks it on the timeline and minimap and
+writes it on the image. A `SATURATED` line on the image or in the status
+bar means clipped pixels: tell the person, and do not change the exposure
+or gain of a running run without their word.
+
 When the person wants to see something the viewer does not show (a mask,
 a ratio, the cells a method picked), write `<dir>/viewer.py` with an
 `@layer` function (`from pyclm.gui.custom import layer`; it gets the frame

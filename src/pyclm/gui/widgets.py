@@ -14,6 +14,7 @@ from pathlib import Path
 from qtpy import QtCore, QtGui, QtWidgets
 
 from .plate_map import Annotations, Watched
+from .readouts import _duration
 
 # a fixed palette, one color per experiment (stem), cycled
 PALETTE = (
@@ -240,9 +241,28 @@ class Minimap(QtWidgets.QGraphicsView):
                 item = scene.addEllipse(
                     p.x - marker, p.y - marker, 2 * marker, 2 * marker, pen, brush
                 )
-            item.setToolTip(
-                f"{self.annotations.display(p.label)}  x={p.x:.0f} µm  y={p.y:.0f} µm"
-            )
+            tip = f"{self.annotations.display(p.label)}  x={p.x:.0f} µm  y={p.y:.0f} µm"
+            notes = self.annotations.notes_of(p.label)
+            if notes:
+                tip += "\n" + "\n".join(_note_line(n) for n in notes)
+                # an amber dot at the field's corner, fixed size on screen
+                dot = scene.addEllipse(
+                    -4,
+                    -4,
+                    8,
+                    8,
+                    QtGui.QPen(QtCore.Qt.NoPen),
+                    QtGui.QBrush(Timeline.NOTE),
+                )
+                dot.setFlag(QtWidgets.QGraphicsItem.ItemIgnoresTransformations)
+                half = (
+                    (p.fov_um[1] / 2, p.fov_um[0] / 2) if p.fov_um else (marker, marker)
+                )
+                dot.setPos(p.x + half[0], p.y - half[1])
+                dot.setZValue(2)
+                dot.setToolTip(tip)
+                dot.setData(0, p.label)
+            item.setToolTip(tip)
             item.setData(0, p.label)
             self._items[p.label] = item
             if not self.annotations.show_position_labels:
@@ -388,6 +408,7 @@ class Timeline(QtWidgets.QWidget):
     timeClicked = QtCore.Signal(int)
 
     LIGHT = QtGui.QColor("#22d3ee")
+    NOTE = QtGui.QColor("#f59e0b")
     ROW_H = 9
     MAX_ROWS = 12
 
@@ -398,7 +419,9 @@ class Timeline(QtWidgets.QWidget):
         self.acquired: int | None = None
         self.viewed: int | None = None
         self.rows: list[TimelineRow] = []
+        self.notes: list = []  # plate_map.Note with a t
         self.setMinimumHeight(40)
+        self.setMouseTracking(True)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         self.setToolTip("Run progress and light on per experiment; click to go there")
 
@@ -417,6 +440,25 @@ class Timeline(QtWidgets.QWidget):
         if t != self.viewed:
             self.viewed = t
             self.update()
+
+    def set_notes(self, notes) -> None:
+        """Notes from viewer.toml: a tick at each note's timepoint(s)."""
+        self.notes = [n for n in notes if n.t is not None]
+        self.update()
+
+    def notes_near(self, x: float, slack: float = 4.0) -> list:
+        """The notes whose tick is within ``slack`` pixels of ``x``."""
+        if not self.timepoints:
+            return []
+        width = max(self.width() - 8.0, 1.0)
+        out = []
+        for n in self.notes:
+            last = n.t if n.until_t is None else n.until_t
+            x0 = self._x(n.t, 4.0, width) - slack
+            x1 = self._x(last + 1, 4.0, width) + slack
+            if x0 <= x <= x1:
+                out.append(n)
+        return out
 
     def set_rows(self, rows: list[TimelineRow]) -> None:
         self.rows = list(rows)
@@ -495,6 +537,17 @@ class Timeline(QtWidgets.QWidget):
                 QtCore.Qt.AlignRight,
                 f"+{len(self.rows) - self.MAX_ROWS} more",
             )
+        # notes: an amber tick through the bar at the start, a thin strip
+        # above the bar for a range (the progress stays readable under it)
+        if self.notes and self.timepoints:
+            p.setPen(QtCore.Qt.NoPen)
+            p.setBrush(self.NOTE)
+            for n in self.notes:
+                last = n.t if n.until_t is None else n.until_t
+                x0 = self._x(n.t, left, width)
+                x1 = max(self._x(last + 1, left, width), x0 + 2)
+                p.drawRect(QtCore.QRectF(x0, y - 3, x1 - x0, 2))
+                p.drawRect(QtCore.QRectF(x0, y - 3, 2, 12))
         # the timepoint on screen
         if self.viewed is not None and self.timepoints:
             pen = QtGui.QPen(fg)
@@ -504,6 +557,16 @@ class Timeline(QtWidgets.QWidget):
             p.drawLine(QtCore.QPointF(x, y - 2), QtCore.QPointF(x, self.height() - 2))
         p.end()
 
+    def event(self, event):
+        if event.type() == QtCore.QEvent.ToolTip:
+            near = self.notes_near(event.pos().x())
+            if near:
+                QtWidgets.QToolTip.showText(
+                    event.globalPos(), "\n".join(_note_line(n) for n in near), self
+                )
+                return True
+        return super().event(event)
+
     def mousePressEvent(self, event):
         if self.timepoints:
             x = event.position().x() if hasattr(event, "position") else event.x()
@@ -512,15 +575,16 @@ class Timeline(QtWidgets.QWidget):
         super().mousePressEvent(event)
 
 
-def _duration(seconds: float) -> str:
-    seconds = round(seconds)
-    h, rem = divmod(seconds, 3600)
-    m, s = divmod(rem, 60)
-    if h:
-        return f"{h} h {m:02d} min"
-    if m:
-        return f"{m} min" if not s else f"{m} min {s:02d} s"
-    return f"{s} s"
+def _note_line(note) -> str:
+    """``t 40-44  wave.01: text`` for a tooltip."""
+    where = []
+    if note.t is not None:
+        span = f"{note.t}" if note.until_t is None else f"{note.t}-{note.until_t}"
+        where.append(f"t {span}")
+    if note.position is not None:
+        where.append(note.position)
+    head = " ".join(where)
+    return f"{head}: {note.text}" if head else note.text
 
 
 def light_window(directory: Path, stem: str, interval_s: float | None):

@@ -355,6 +355,12 @@ flip_x = true          # mirror left-right: on a stage whose x falls as the
                        # column number rises, column 1 is drawn on the left
 flip_y = false         # mirror up-down (default: stage y grows downward)
 position_labels = false  # field names on the minimap; default: only without wells
+
+[[notes]]              # what an agent wants the person to see
+text = "focus lost, refocused"
+position = "wave.01"   # optional: one position (default: every position)
+t = 40                 # optional: plan timepoint (default: every timepoint)
+until_t = 44           # optional: last timepoint of a range
 ```
 
 The name appears next to the label in the positions list and at the top
@@ -363,6 +369,20 @@ on hover (and as text when no wells are given, or with `position_labels`). The v
 when it changes; a key it cannot read is named in the status bar.
 `--snapshot out.png --whole-window` saves the window with its dock, to
 check the minimap without showing a window.
+
+A note is an amber tick on the timeline at its `t` (hover for the text), an
+amber dot on its position on the minimap, and a line on the image while
+its position and timepoint are on screen.
+
+**On the image.** The top left shows the position and its name, the plan
+timepoint, the time since the start of the run and the clock time the
+frame was taken, any notes, and `SATURATED` with the pixel count when a
+frame on screen is clipped. A frame counts as clipped when a pixel sits at
+a camera's full scale (4095, 65535 and so on) or when many pixels share
+the frame's maximum well above the rest of it, which catches a ceiling
+below full scale such as an EM-gain camera's. The status bar lists the
+positions whose newest frame is clipped. A scale bar in µm sits at the
+bottom right once the store reports the pixel size.
 
 ### Preview movies: `--movies`
 

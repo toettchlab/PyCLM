@@ -30,8 +30,16 @@ down, together with the wells it calibrated, in ``<dir>/viewer.toml``::
     position_labels = false      # names of fields on the minimap (default: only
                                  # when no wells are given; hover shows them)
 
+    [[notes]]                    # what the agent wants you to see
+    text = "focus lost, refocused"
+    position = "wave.01"         # optional: one position (default: all)
+    t = 40                       # optional: plan timepoint it starts at
+    until_t = 44                 # optional: last timepoint (default: t only)
+
 The viewer shows a name next to its label in the positions list, on the
-minimap and on the image, and draws each well behind the positions. It
+minimap and on the image, and draws each well behind the positions. A note is a tick on the timeline at
+its ``t``, a mark on its position on the minimap (text on hover), and a
+line on the image while its position and timepoint are on screen. It
 reads the file again when it changes, so an agent can add names while the
 viewer is open. A key or well it cannot read is reported in the status
 bar and skipped; nothing in the file reaches the run.
@@ -60,6 +68,24 @@ class Well:
 
 
 @dataclass
+class Note:
+    text: str
+    position: str | None = None  # None: every position
+    t: int | None = None  # None: every timepoint
+    until_t: int | None = None  # None: t only
+
+    def applies(self, label: str, t: int | None) -> bool:
+        if self.position is not None and self.position != str(label):
+            return False
+        if self.t is None:
+            return True
+        if t is None:
+            return False
+        last = self.t if self.until_t is None else self.until_t
+        return self.t <= t <= last
+
+
+@dataclass
 class View:
     flip_x: bool = False
     flip_y: bool = False
@@ -71,6 +97,7 @@ class Annotations:
     names: dict[str, str] = field(default_factory=dict)
     wells: list[Well] = field(default_factory=list)
     view: View = field(default_factory=View)
+    notes: list[Note] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
 
     @property
@@ -87,6 +114,14 @@ class Annotations:
         """``label  name`` when a name is given, else the label."""
         name = self.name_of(label)
         return f"{label}  {name}" if name else str(label)
+
+    def notes_at(self, label: str, t: int | None) -> list[Note]:
+        """The notes to show on the image for a position at a timepoint."""
+        return [n for n in self.notes if n.applies(label, t)]
+
+    def notes_of(self, label: str) -> list[Note]:
+        """The notes that name this position."""
+        return [n for n in self.notes if n.position == str(label)]
 
 
 def parse(data: dict) -> Annotations:
@@ -131,7 +166,33 @@ def parse(data: dict) -> Annotations:
             setattr(out.view, key, value)
         else:
             out.problems.append(f"[view] {key} = {value!r}: not a known true/false key")
-    unknown = set(data) - {"positions", "wells", "view"}
+    notes = data.get("notes", [])
+    if not isinstance(notes, list):
+        out.problems.append("notes must be [[notes]] tables")
+        notes = []
+    for k, n in enumerate(notes):
+        try:
+            if not isinstance(n, dict):
+                raise TypeError("not a table")
+            unknown_keys = set(n) - {"text", "position", "t", "until_t"}
+            if unknown_keys:
+                raise ValueError(f"unknown keys {sorted(unknown_keys)}")
+            t = None if n.get("t") is None else int(n["t"])
+            until = None if n.get("until_t") is None else int(n["until_t"])
+            if until is not None and t is None:
+                raise ValueError("until_t needs t")
+            position = n.get("position")
+            out.notes.append(
+                Note(
+                    str(n["text"]),
+                    None if position is None else str(position),
+                    t,
+                    until,
+                )
+            )
+        except (KeyError, TypeError, ValueError) as e:
+            out.problems.append(f"note {k + 1}: {type(e).__name__} {e}")
+    unknown = set(data) - {"positions", "wells", "view", "notes"}
     if unknown:
         out.problems.append(f"unknown keys {sorted(unknown)}")
     return out

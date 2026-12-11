@@ -265,7 +265,7 @@ def test_viewer_hooks_discovery_snapshot(two_positions):
     assert out["snap_mean"] > 0  # drawn, not a black hidden canvas
     assert not out["record_after_close"]
     assert out["rows"] == ["a.00", "b.00  D3 MEKi"]
-    assert out["overlay"] == "b.00  D3 MEKi"
+    assert out["overlay"].splitlines()[0] == "b.00  D3 MEKi"
     assert out["wells"] == ["D3"]
     assert out["flip"][0] < 0 < out["flip"][1]  # mirrored left-right only
     # with wells, the minimap names wells, not fields (fields on hover)
@@ -326,3 +326,92 @@ def test_viewer_never_shows_time_ahead_of_the_run(half_written):
     assert out["pattern_at_written"] > 0
     assert out["pattern_ahead"] == 0
     assert out["timeline"].startswith("t ")
+
+
+@pytest.fixture
+def clipped(two_positions):
+    """
+    The two outputs, a viewer.toml with notes, and one clipped frame: a.00
+    at t 2 has a plateau of pixels at 51,500 (an EM-gain ceiling, not full
+    scale), the way Theseus run A clipped.
+    """
+    d = two_positions
+    (d / "viewer.toml").write_text(
+        '[positions]\n"a.00" = "D2 wave"\n'
+        '[[notes]]\ntext = "focus lost"\nposition = "a.00"\nt = 2\n'
+        '[[notes]]\ntext = "media change"\nt = 1\nuntil_t = 3\n'
+        '[[notes]]\ntext = "unlit control"\nposition = "b.00"\n'
+    )
+    return d
+
+
+READOUTS_SCENARIO = r"""
+import json, sys
+import numpy as np
+from pathlib import Path
+from pyclm.gui.gui_controller import ViewerApp
+
+d = Path(sys.argv[1])
+specs = [(str(d / "a.00.zarr"), "imaging/545"), (str(d / "b.00.zarr"), "imaging/545")]
+app = ViewerApp(specs, d / "status.json", d, show=False)
+stack = app.stacks.channels["imaging/545"]
+# clip a.00 t 2 (frame index 1) in the cache, as if the camera had written it
+plane = np.full((16, 16), 1000, np.uint16)
+plane[:4, :4] = 51500
+stack.data._cache[(0, 1)] = plane
+stack._saturation.clear()  # the open looked at the unclipped frame
+out = {}
+app.view_position(0)
+app.view_time(2)
+out["lines_a_t2"] = app.overlay_lines()
+app.view_time(0)
+out["lines_a_t0"] = app.overlay_lines()
+app.view_position(1)
+app.view_time(2)
+out["lines_b_t2"] = app.overlay_lines()
+out["overlay_text"] = app.viewer.text_overlay.text
+out["saturated"] = app.saturated_positions()
+app.show_status()
+out["status"] = app.viewer.status
+out["timeline_notes"] = [n.text for n in app.timeline.notes]
+app.timeline.resize(400, 60)
+x = app.timeline._x(2.5, 4.0, 392.0)
+out["near_t2"] = sorted(n.text for n in app.timeline.notes_near(x))
+from pyclm.gui.widgets import MapPosition  # no position list in this fixture
+app.overview.minimap.set_positions(
+    [MapPosition("a.00", "a", 0, 0), MapPosition("b.00", "b", 100, 0)]
+)
+tips = [i.toolTip() for i in app.overview.minimap.scene().items() if i.toolTip()]
+out["map_note"] = any("unlit control" in t for t in tips)
+out["scale"] = [float(v) for v in stack.layer.scale]
+out["pixel_um"] = stack.pixel_um
+out["scale_bar"] = bool(app.viewer.scale_bar.visible)
+app.close()
+app.viewer.close()
+print("RESULT " + json.dumps(out))
+"""
+
+
+def test_viewer_notes_saturation_clock(clipped):
+    out = run_scenario(clipped, READOUTS_SCENARIO)
+    a2 = out["lines_a_t2"]
+    assert a2[0] == "a.00  D2 wave"
+    assert a2[1].startswith("t 2")  # the clock
+    assert any(ln.startswith("SATURATED 545: 16 px") for ln in a2)
+    assert "note: focus lost" in a2
+    assert "note: media change" in a2
+    a0 = out["lines_a_t0"]
+    assert not any("SATURATED" in ln or "note:" in ln for ln in a0)
+    b2 = out["lines_b_t2"]
+    assert "note: unlit control" in b2  # every timepoint of b.00
+    assert "note: media change" in b2  # every position at t 1-3
+    assert "note: focus lost" not in b2
+    assert out["overlay_text"] == "\n".join(b2)
+    assert out["saturated"] == {"545": ["a.00"]}
+    assert "545 saturated at 1 position(s): a.00" in out["status"]
+    assert out["timeline_notes"] == ["focus lost", "media change"]
+    assert out["near_t2"] == ["focus lost", "media change"]
+    assert out["map_note"]
+    if out["pixel_um"]:  # the store reports one: layers in µm, bar on
+        assert out["scale"][2] == out["pixel_um"]
+        assert out["scale_bar"]
