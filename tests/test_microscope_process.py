@@ -342,3 +342,62 @@ def test_config_groups_already_set_are_not_set_again(reapply):
     core.set_configs.clear()
     microscope.handle_config_update([ConfigGroup("LightPath", "Fluor")])
     assert core.set_configs == [("LightPath", "Fluor")]
+
+
+class _MoveCountingCore(SimulatedMicroscopeCore):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.z_moves = []
+        self.offsets = []
+        self.maintenance = []
+
+    def setPosition(self, z):
+        self.z_moves.append(z)
+        super().setPosition(z)
+
+    def setAutoFocusOffset(self, offset):
+        self.offsets.append(offset)
+        super().setAutoFocusOffset(offset)
+
+    def setProperty(self, device, prop, value):
+        if (device, prop) == ("PFS", "FocusMaintenance"):
+            self.maintenance.append(value)
+        super().setProperty(device, prop, value)
+
+
+def test_pfs_keep_lock_moves_only_xy_when_locked_at_the_offset():
+    """Session 11: with the PFS locked at the same offset, a visit is an xy move and a lock wait."""
+    from pyclm.core.position_mover import PFSKeepLockMover
+
+    core = _MoveCountingCore(FakeImageSource((16, 16)))
+    mover = PFSKeepLockMover()
+    first = MicroscopePosition(1.0, 2.0, 3.0, extras={"PFSOffset": 10025.0})
+    mover.move_to(first, core)  # PFS off at the start: full move
+    assert core.z_moves and core.offsets == [10025.0] and core.maintenance == ["On"]
+    core.z_moves.clear(), core.offsets.clear(), core.maintenance.clear()
+    mover.move_to(MicroscopePosition(5.0, 6.0, 3.0, extras={"PFSOffset": 10025.0}), core)
+    assert core.getXYPosition() == (5.0, 6.0)
+    assert core.z_moves == [] and core.offsets == [] and core.maintenance == []
+
+
+def test_pfs_keep_lock_full_move_at_another_offset_or_lost_lock():
+    from pyclm.core.position_mover import PFSKeepLockMover
+
+    core = _MoveCountingCore(FakeImageSource((16, 16)))
+    mover = PFSKeepLockMover()
+    mover.KEEP_LOCK_S = 0.05
+    mover.move_to(MicroscopePosition(1.0, 2.0, 3.0, extras={"PFSOffset": 10025.0}), core)
+    core.z_moves.clear(), core.offsets.clear()
+    mover.move_to(MicroscopePosition(1.0, 2.0, 3.0, extras={"PFSOffset": 9725.0}), core)
+    assert core.offsets == [9725.0] and core.z_moves
+
+    core.z_moves.clear()
+    real_xy = core.setXYPosition
+
+    def xy_drops_lock(x, y):  # the lock does not come back after the xy move
+        real_xy(x, y)
+        SimulatedMicroscopeCore.setProperty(core, "PFS", "PFS Status", "0000000000000000")
+
+    core.setXYPosition = xy_drops_lock
+    mover.move_to(MicroscopePosition(7.0, 8.0, 3.0, extras={"PFSOffset": 9725.0}), core)
+    assert core.z_moves  # fell back to the full visit
