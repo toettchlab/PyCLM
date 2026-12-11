@@ -396,7 +396,7 @@ the positions list in the dock on the right, a click on the minimap, or the
 microscope is acquiring. Contrast is normalized as frames arrive until you
 move a slider, then it stays where you put it (**Auto-contrast** turns that
 back on; **Normalize now** resets every channel once). The dock also shows
-the status line and the minimap, refreshed from `status.json` every second.
+the status line and the minimap, refreshed from `status.json` every 10 s (every 60 s while you are moving through positions or time, so browsing is not interrupted).
 Experiments with the same group name at different cadences get separate
 layers (`imaging@5/545`).
 

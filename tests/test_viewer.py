@@ -203,6 +203,17 @@ out["timeline"] = [
     (r.name, sorted(t for t, on in r.lit.items() if on)) for r in app.timeline.rows
 ]
 out["timeline_label"] = app.timeline.label()
+# refresh every 10 s; every 60 s while the person is browsing
+import time as _time
+app._last_refresh = _time.monotonic() - 20
+app._last_browse = _time.monotonic()
+before = app._last_refresh
+app._tick()
+out["tick_while_browsing"] = app._last_refresh != before
+app._last_browse = -1e9
+app._tick()
+out["tick_idle"] = app._last_refresh != before
+out["interval_ms"] = app._timer.interval()
 png = app.snapshot(d / "snap.png", position="b.00")
 import imageio.v3 as iio
 img = iio.imread(png)
@@ -247,6 +258,9 @@ def test_viewer_hooks_discovery_snapshot(two_positions):
     # one row per experiment, the light on wherever a non-blank pattern was stored
     assert out["timeline"] == [["a", [0, 1, 2, 3]], ["b", [0, 1, 2, 3]]]
     assert out["timeline_label"].startswith("t 4/4")
+    assert not out["tick_while_browsing"]
+    assert out["tick_idle"]
+    assert out["interval_ms"] == 10000
     assert out["viewed"] == 1
     assert out["snap_mean"] > 0  # drawn, not a black hidden canvas
     assert not out["record_after_close"]

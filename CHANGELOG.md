@@ -19,7 +19,9 @@
   The viewer reads frames from the OME-Zarr stores only when they are shown
   (a small cache per layer) instead of holding the whole run in memory:
   on a 12-position, 240-timepoint run (2.2 GB) it opened in 5 s instead of
-  110 s and peaked at 0.55 GB of memory instead of 6 GB. Imaging channels are blended
+  110 s and peaked at 0.55 GB of memory instead of 6 GB.
+  It looks for new frames every 10 s, and every 60 s while you are moving
+  through positions or time (was every second). Imaging channels are blended
   additively, one color per channel name when there are several, so a
   group with no frame at the viewed position no longer hides the others;
   auto-contrast uses the newest frame of every position together (robust

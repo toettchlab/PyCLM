@@ -29,6 +29,7 @@ os.environ.setdefault("NAPARI_DISABLE_PLUGIN_AUTOLOAD", "1")
 import argparse
 import json
 import logging
+import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -709,6 +710,8 @@ class ViewerApp:
         discover: bool = False,
         record: bool = False,
     ):
+        self._last_browse = -1e9  # when the person last moved position or time
+        self._following = False
         self.viewer = napari.Viewer(show=show)
         self.status_path = status_path
         if experiment_dir is None and status_path is not None:
@@ -754,9 +757,12 @@ class ViewerApp:
                 self.hooks.error = f"setup: {type(e).__name__}: {e}"
 
         self._fov_applied = False
+        # look for new frames every REFRESH_S; while the person is browsing
+        # (moved the position or time in the last BROWSE_S), every BROWSE_S
+        self._last_refresh = time.monotonic()
         self._timer = QtCore.QTimer()
-        self._timer.setInterval(1000)
-        self._timer.timeout.connect(self.refresh)
+        self._timer.setInterval(int(self.REFRESH_S * 1000))
+        self._timer.timeout.connect(self._tick)
         self._timer.start()
         try:
             self.viewer.window._qt_window.destroyed.connect(lambda *_: self.close())
@@ -870,7 +876,19 @@ class ViewerApp:
     def previous_position(self, viewer=None) -> None:
         self.view_position((self.current_position - 1) % max(len(self.positions), 1))
 
+    REFRESH_S = 10.0
+    BROWSE_S = 60.0
+
+    def _tick(self) -> None:
+        now = time.monotonic()
+        browsing = now - self._last_browse < self.BROWSE_S
+        if browsing and now - self._last_refresh < self.BROWSE_S:
+            return
+        self.refresh()
+
     def _slider_moved(self, event=None) -> None:
+        if not self._following:
+            self._last_browse = time.monotonic()
         self.controls.select(self.current_position)
         self._show_overlay()
         self._show_viewed_time()
@@ -898,6 +916,7 @@ class ViewerApp:
 
     # --------------------------------------------------------- refresh
     def refresh(self) -> int:
+        self._last_refresh = time.monotonic()
         status = self.overview.refresh()
         if self.overview.annotations_changed:
             self._show_names()
@@ -923,7 +942,11 @@ class ViewerApp:
         if self.controls.follow.isChecked() and status:
             current = status.get("current_experiment")
             if current in self.positions:
-                self.view_label(current)
+                self._following = True  # the run moved it, not the person
+                try:
+                    self.view_label(current)
+                finally:
+                    self._following = False
         return len(changed)
 
     def _update_timeline(self, status: dict | None) -> None:
