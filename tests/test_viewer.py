@@ -102,13 +102,13 @@ stack.layer.contrast_limits = (0, 5000)
 c["auto_after_slider"] = stack.auto_contrast
 app.refresh()
 c["checkbox_after_refresh"] = app.controls.auto_contrast.isChecked()
-c["limits_kept"] = list(stack.layer.contrast_limits)
+c["limits_kept"] = [float(v) for v in stack.layer.contrast_limits]
 app.controls.normalize.click()
-c["limits_after_normalize"] = list(stack.layer.contrast_limits)
+c["limits_after_normalize"] = [float(v) for v in stack.layer.contrast_limits]
 stack.layer.contrast_limits = (0, 5000)
 app.controls.auto_contrast.setChecked(True)
 c["auto_after_checkbox"] = stack.auto_contrast
-c["limits_after_checkbox"] = list(stack.layer.contrast_limits)
+c["limits_after_checkbox"] = [float(v) for v in stack.layer.contrast_limits]
 out["contrast"] = c
 
 app.close()

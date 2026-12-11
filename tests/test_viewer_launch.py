@@ -204,8 +204,8 @@ def test_annotations_parse_and_watch(tmp_path):
 
 # ---------------------------------------------------------- auto-contrast
 class _FakeLayer:
-    def __init__(self):
-        self.data = np.zeros((1, 1, 128, 128), np.uint16)
+    def __init__(self, data):
+        self.data = data
         self.contrast_limits = (0.0, 1.0)
         self.contrast_limits_range = (0.0, 1.0)
 
@@ -219,31 +219,74 @@ class _FakeLayer:
 def test_auto_contrast_does_not_jump_with_each_frame():
     pytest.importorskip("napari")
     from pyclm.gui.gui_controller import ChannelStack
+    from pyclm.gui.lazy import VirtualStack
 
     rng = np.random.default_rng(0)
-    stack = ChannelStack("imaging/545", 1, 0, _FakeLayer())
+    frames: dict[tuple[int, int], np.ndarray] = {}
+    data = VirtualStack(1, (128, 128))
+    stack = ChannelStack("imaging/545", 1, 0, _FakeLayer(data))
+    for p in (0, 1):
+        stack.add_position(p, lambda i, p=p: frames.get((p, i)))
 
-    def frame(level):
+    def put(p, i, level):
         img = rng.normal(level, level * 0.05, (128, 128)).clip(0)
         img[0, 0] = 60000  # one hot pixel
-        return img.astype(np.uint16)
+        frames[(p, i)] = img.astype(np.uint16)
+        stack.mark(p, i)
 
     # two positions of different brightness, frames arriving in turn
-    stack.put(0, 0, frame(1000))
-    stack.put(1, 0, frame(3000))
+    put(0, 0, 1000)
+    put(1, 0, 3000)
     stack.reset_contrast()
     first = stack.layer.contrast_limits
     assert first[1] < 10000  # the hot pixel does not set the top
     seen = {first}
     for i in range(1, 6):
         for p, level in ((0, 1000), (1, 3000)):
-            stack.put(p, i, frame(level))
+            put(p, i, level)
             stack.reset_contrast(force=False)
             seen.add(stack.layer.contrast_limits)
     assert seen == {first}  # same data, same limits: no flicker
+    assert data.shape == (2, 6, 128, 128)
 
     # the data really change (brighter by half): the limits follow
     for p, level in ((0, 1500), (1, 4500)):
-        stack.put(p, 6, frame(level))
+        put(p, 6, level)
     stack.reset_contrast(force=False)
     assert stack.layer.contrast_limits[1] > first[1] * 1.3
+
+
+# ------------------------------------------------------------ lazy stack
+def test_virtual_stack_reads_only_what_is_asked():
+    from pyclm.gui.lazy import VirtualStack
+
+    calls = []
+
+    def source(i):
+        calls.append(i)
+        return None if i == 3 else np.full((4, 6), i, np.uint16)
+
+    vs = VirtualStack(5, (8, 8), cache_planes=2)
+    vs.add_position(0, source)
+    assert vs.shape == (1, 5, 8, 8)
+    plane = vs[0, 2]
+    assert plane.shape == (8, 8)
+    assert plane[0, 0] == 2
+    assert plane[7, 7] == 0  # small frames at the top left
+    assert calls == [2]
+    vs[0, 2]
+    assert calls == [2]  # cached
+    assert vs[0, 3].max() == 0  # not written yet: black, not cached
+    vs[0, 3]
+    assert calls == [2, 3, 3]
+    assert vs[0, 1:3, 0, 0].tolist() == [1, 2]
+    assert int(vs[0, 4, 0, 0]) == 4
+    assert vs[0].shape == (5, 8, 8)
+    vs.forget(0, 2)
+    vs[0, 2]
+    assert calls[-1] == 2
+    # the cache holds at most cache_planes planes
+    assert len(vs._cache) <= 2
+    assert vs.grow(7)
+    assert vs.shape == (1, 7, 8, 8)
+    assert not vs.grow(3)

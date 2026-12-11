@@ -29,6 +29,7 @@ os.environ.setdefault("NAPARI_DISABLE_PLUGIN_AUTOLOAD", "1")
 import argparse
 import json
 import logging
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -40,6 +41,7 @@ from pyclm import io as pyclm_io
 from pyclm.io.export import pattern_planes, slm_labels
 
 from . import custom, instance
+from .lazy import VirtualStack
 from .widgets import RunOverview, Timeline, TimelineRow, light_window
 
 logger = logging.getLogger(__name__)
@@ -108,25 +110,21 @@ class ChannelStack:
     _resetting: bool = False
 
     @property
-    def data(self) -> np.ndarray:
+    def data(self) -> VirtualStack:
         return self.layer.data
 
-    def put(self, p: int, i: int, frame: np.ndarray) -> None:
-        """Store ``frame`` at (position p, local timepoint i), growing the stack as needed."""
-        data = self.layer.data
-        n_p, n_t = data.shape[0], data.shape[1]
-        h = max(data.shape[2], frame.shape[0])
-        w = max(data.shape[3], frame.shape[1])
-        grow = p >= n_p or i >= n_t or (h, w) != data.shape[2:]
-        if grow:
-            new = np.zeros((max(n_p, p + 1), max(n_t, i + 1), h, w), data.dtype)
-            new[:n_p, :n_t, : data.shape[2], : data.shape[3]] = data
-            data = new
-        data[p, i, : frame.shape[0], : frame.shape[1]] = frame
-        if grow:
-            self.layer.data = data
-        else:
-            self.layer.refresh()
+    def add_position(self, p: int, source) -> None:
+        """Read position ``p``'s planes with ``source(i)``."""
+        grew = p >= self.data.n_p
+        self.data.add_position(p, source)
+        if grew:
+            self.layer.data = self.data  # napari takes the new shape
+
+    def mark(self, p: int, i: int, shape: tuple[int, int] | None = None) -> None:
+        """Frame ``i`` of position ``p`` is written: shown the next time it is on screen."""
+        if self.data.grow(i + 1, shape):
+            self.layer.data = self.data
+        self.data.forget(p, i)
         self.loaded.add((p, i))
         self.newest = (p, i)
         if i >= self.latest.get(p, -1):
@@ -148,10 +146,9 @@ class ChannelStack:
         """
         if not self.latest:
             return None
-        samples = [
-            np.asarray(self.layer.data[p, i, ::4, ::4]).ravel()
-            for p, i in self.latest.items()
-        ]
+        # the newest frame of up to 8 positions: a few reads, not the run
+        recent = sorted(self.latest.items(), key=lambda pi: pi[1])[-8:]
+        samples = [self.data.plane(p, i)[::4, ::4].ravel() for p, i in recent]
         values = np.concatenate(samples)
         lo, hi = (float(v) for v in np.percentile(values, (0.5, 99.8)))
         if hi <= lo:
@@ -219,9 +216,19 @@ class Stacks:
         return key
 
     def _new_layer(
-        self, name, every_t, t_delay, shape, kind="image", dtype=np.uint16, **kwargs
+        self,
+        name,
+        every_t,
+        t_delay,
+        shape,
+        kind="image",
+        dtype=np.uint16,
+        n_t=1,
+        **kwargs,
     ):
-        data = np.zeros((1, 1, *shape), dtype=dtype)
+        data = VirtualStack(n_t, shape, dtype)
+        if kind == "image":
+            kwargs.setdefault("contrast_limits", (0, 1))  # set from the data later
         add = self.viewer.add_labels if kind == "labels" else self.viewer.add_image
         return add(
             data,
@@ -231,13 +238,17 @@ class Stacks:
             **kwargs,
         )
 
-    def channel(self, gkey: str, channel: str, every_t, t_delay, shape) -> ChannelStack:
+    def channel(
+        self, gkey: str, channel: str, every_t, t_delay, shape, n_t=1
+    ) -> ChannelStack:
         key = f"{gkey}/{channel}"
         stack = self.channels.get(key)
         if stack is None:
             # additive: a group with no frame at the viewed position (another
             # cadence) is black there and must not hide the groups below it
-            layer = self._new_layer(key, every_t, t_delay, shape, blending="additive")
+            layer = self._new_layer(
+                key, every_t, t_delay, shape, n_t=n_t, blending="additive"
+            )
             stack = ChannelStack(key, every_t, t_delay, layer)
             stack.channel = channel
             layer.events.contrast_limits.connect(stack._on_contrast_changed)
@@ -266,7 +277,14 @@ class Stacks:
     PLANE_COLORMAPS = ("cyan", "red", "yellow", "magenta")
 
     def pattern(
-        self, gkey: str, every_t, t_delay, shape, dmd: str | None = None, plane: int = 0
+        self,
+        gkey: str,
+        every_t,
+        t_delay,
+        shape,
+        dmd: str | None = None,
+        plane: int = 0,
+        n_t=1,
     ) -> ChannelStack:
         """The pattern layer of a group; with ``dmd``, one layer per DMD."""
         key = f"{gkey}/pattern" if dmd is None else f"{gkey}/pattern {dmd}"
@@ -277,6 +295,7 @@ class Stacks:
                 every_t,
                 t_delay,
                 shape,
+                n_t=n_t,
                 colormap=self.PLANE_COLORMAPS[plane % len(self.PLANE_COLORMAPS)],
                 opacity=0.25,
                 contrast_limits=(0, 255),
@@ -289,7 +308,7 @@ class Stacks:
         return stack
 
     def custom(
-        self, gkey: str, hook: custom.LayerHook, every_t, t_delay, shape
+        self, gkey: str, hook: custom.LayerHook, every_t, t_delay, shape, n_t=1
     ) -> ChannelStack:
         """The layer of a ``viewer.py`` ``@layer`` function for a group."""
         key = f"{gkey}/{hook.name}"
@@ -302,6 +321,7 @@ class Stacks:
                 t_delay,
                 shape,
                 kind=hook.kind,
+                n_t=n_t,
                 dtype=np.int32 if labels else np.float32,
                 **hook.kwargs,
             )
@@ -324,7 +344,11 @@ class Stacks:
 
 # ============================================================ experiments
 class LiveExperiment:
-    """One experiment output feeding position ``index`` of the shared stacks."""
+    """
+    One experiment output feeding position ``index`` of the shared stacks.
+    Nothing is read here but which frames exist: the stacks read a plane
+    from the store when napari shows it.
+    """
 
     def __init__(
         self,
@@ -341,39 +365,117 @@ class LiveExperiment:
         self.requested = [_resolve_layer(self.exp, k) for k in layers]
         self.requested = [r for r in self.requested if r is not None]
         self.gkeys: dict[str, str] = {}
+        self._next: dict[tuple[str, str], int] = {}  # first index not seen yet
+        self._planes: OrderedDict[tuple[str, int], list | None] = OrderedDict()
         # one pattern layer per DMD for an experiment on several DMDs
         self.dmds: list[str | None] = slm_labels(self.exp) or [None]
-        for group, channel in self.requested:
-            g = self.exp.groups[group]
-            shape = g.shape if g.shape != (0, 0) else (1, 1)
-            gkey = self.gkeys.setdefault(
-                group, stacks.group_key(group, g.every_t, g.t_delay)
-            )
-            stacks.channel(gkey, channel, g.every_t, g.t_delay, shape)
-            if self.exp.affine_transform is not None:
-                for k, dmd in enumerate(self.dmds):
-                    stacks.pattern(gkey, g.every_t, g.t_delay, shape, dmd, k)
         # viewer.py layers: each on its channel, or the group's first requested one
         firsts: dict[str, str] = {}
         for group, channel in self.requested:
             firsts.setdefault(group, channel)
         self.hooks: dict[tuple[str, str], list[custom.LayerHook]] = {}
         for group, channel in self.requested:
+            g = self.exp.groups[group]
+            shape = g.shape if g.shape != (0, 0) else (1, 1)
+            n_t = self._n_t(g)
+            gkey = self.gkeys.setdefault(
+                group, stacks.group_key(group, g.every_t, g.t_delay)
+            )
+            stack = stacks.channel(gkey, channel, g.every_t, g.t_delay, shape, n_t)
+            stack.add_position(index, self._frame_source(g, channel))
+            if self.exp.affine_transform is not None and channel == firsts[group]:
+                for k, dmd in enumerate(self.dmds):
+                    ps = stacks.pattern(gkey, g.every_t, g.t_delay, shape, dmd, k, n_t)
+                    ps.add_position(index, self._pattern_source(g, k))
             for hook in hooks:
                 wanted = hook.channel if hook.channel else firsts[group]
                 if wanted == channel:
                     self.hooks.setdefault((group, channel), []).append(hook)
-                    g = self.exp.groups[group]
-                    shape = g.shape if g.shape != (0, 0) else (1, 1)
-                    stacks.custom(self.gkeys[group], hook, g.every_t, g.t_delay, shape)
+                    cs = stacks.custom(gkey, hook, g.every_t, g.t_delay, shape, n_t)
+                    cs.add_position(index, self._hook_source(g, channel, hook))
         self.refresh()
+
+    @staticmethod
+    def _n_t(g) -> int:
+        arr = getattr(g, "_arr", None)
+        return int(arr.shape[0]) if arr is not None else max(int(g.timepoints), 1)
+
+    # ------------------------------------------------- plane sources
+    def _frame_source(self, g, channel):
+        return lambda i: g.frame(i, channel)
+
+    def _hook_source(self, g, channel, hook):
+        def source(i):
+            frame = g.frame(i, channel)
+            if frame is None:
+                return None
+            ctx = custom.FrameContext(
+                frame, channel, g.global_t(i), i, self.name, g, self.exp
+            )
+            return hook(ctx)
+
+        return source
+
+    def _pattern_source(self, g, k: int):
+        def source(i):
+            planes = self._pattern_planes(g, i)
+            if planes is None:
+                return None
+            if len(planes) != len(self.dmds):  # one layer: their union
+                return np.max(planes, axis=0) if k == 0 else None
+            return planes[k]
+
+        return source
+
+    def _pattern_planes(self, g, i: int):
+        """The overlay planes of a frame, computed once for all DMD layers."""
+        key = (g.name, i)
+        if key in self._planes:
+            return self._planes[key]
+        shape = g.shape if g.shape != (0, 0) else (1, 1)
+        planes = pattern_planes(self.exp, g, shape, g.global_t(i))
+        self._planes[key] = planes
+        if len(self._planes) > 16:
+            self._planes.popitem(last=False)
+        return planes
 
     @property
     def name(self) -> str:
         return self.exp.name
 
+    def _new_frames(self, g, channel: str) -> list[int]:
+        """
+        Indices written since the last look. Frames are written in order, so
+        the look starts where the last one stopped; everything at or before
+        the store's ``current_t`` is final, so a frame never written there
+        (a skipped visit) does not hold the look back.
+        """
+        key = (g.name, channel)
+        start = self._next.get(key, 0)
+        c = g.channels.index(channel)
+        exists = getattr(g, "_chunk_exists", None)
+        if exists is None:  # not OME-Zarr: list what exists
+            found = [i for i in g.acquired() if i >= start]
+            self._next[key] = max(found, default=start - 1) + 1
+            return found
+        n = self._n_t(g)
+        found = []
+        i = start
+        while i < n and exists(i, c):
+            found.append(i)
+            i += 1
+        try:
+            final = (int(self.exp.current_t) - g.t_delay) // max(g.every_t, 1)
+        except Exception:
+            final = -1
+        for j in range(i, min(final + 1, n)):
+            if exists(j, c):
+                found.append(j)
+        self._next[key] = max(i, final + 1)
+        return found
+
     def refresh(self) -> set[ChannelStack]:
-        """Load the frames written since last time; returns the stacks that changed."""
+        """Note the frames written since last time; returns the stacks that changed."""
         try:
             self.exp.refresh()
         except Exception as e:  # file being written, retry next tick
@@ -381,44 +483,32 @@ class LiveExperiment:
             return set()
 
         changed: set[ChannelStack] = set()
+        firsts: dict[str, str] = {}
+        for group, channel in self.requested:
+            firsts.setdefault(group, channel)
         for group, channel in self.requested:
             g = self.exp.groups[group]
             gkey = self.gkeys[group]
-            stack = self.stacks.channel(gkey, channel, g.every_t, g.t_delay, (1, 1))
-            for i in g.acquired():
-                if (self.index, i) in stack.loaded:
-                    continue
-                frame = g.frame(i, channel)
-                if frame is None:
-                    continue
-                stack.put(self.index, i, frame)
-                changed.add(stack)
-
-                for hook in self.hooks.get((group, channel), ()):
-                    ctx = custom.FrameContext(
-                        frame, channel, g.global_t(i), i, self.name, g, self.exp
-                    )
-                    out = hook(ctx)
-                    if out is not None:
-                        cstack = self.stacks.custom(
-                            gkey, hook, g.every_t, g.t_delay, (1, 1)
-                        )
-                        cstack.put(self.index, i, out)
-                        changed.add(cstack)
-
-                if self.exp.affine_transform is not None:
-                    pstacks = [
-                        self.stacks.pattern(gkey, g.every_t, g.t_delay, (1, 1), dmd, k)
-                        for k, dmd in enumerate(self.dmds)
-                    ]
-                    if any((self.index, i) not in ps.loaded for ps in pstacks):
-                        planes = pattern_planes(self.exp, g, frame.shape, g.global_t(i))
-                        if planes is not None:
-                            if len(planes) != len(pstacks):  # one layer: union
-                                planes = [np.max(planes, axis=0)]
-                                pstacks = pstacks[:1]
-                            for ps, plane in zip(pstacks, planes, strict=True):
-                                ps.put(self.index, i, plane)
+            new = self._new_frames(g, channel)
+            if not new:
+                continue
+            shape = g.shape if g.shape != (0, 0) else None
+            stack = self.stacks.channels[f"{gkey}/{channel}"]
+            related = [stack]
+            related += [
+                self.stacks.customs[f"{gkey}/{h.name}"]
+                for h in self.hooks.get((group, channel), ())
+            ]
+            if self.exp.affine_transform is not None and channel == firsts[group]:
+                related += [
+                    s
+                    for s in self.stacks.patterns.values()
+                    if s.key.startswith(f"{gkey}/pattern")
+                ]
+            for i in new:
+                for s in related:
+                    s.mark(self.index, i, shape)
+            changed.update(related)
         return changed
 
     # ----------------------------------------------------------- light
@@ -819,6 +909,7 @@ class ViewerApp:
         for e in self.experiments:
             changed |= e.refresh()
         for stack in changed:
+            stack.layer.refresh()  # re-reads the plane on screen, nothing else
             if stack.auto_contrast:
                 stack.reset_contrast(force=False)
         self._update_timeline(status)

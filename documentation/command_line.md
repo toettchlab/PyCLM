@@ -291,7 +291,9 @@ It only reads files. Positions are a slider (and a list and minimap in the
 dock), time is in plan timepoints, the DMD pattern in force is a colored
 overlay (one layer per DMD for an experiment on several), and contrast
 follows the newest frame until you move a slider. Opened before the run has
-written anything, it waits and adds each output as it appears.
+written anything, it waits and adds each output as it appears. It reads
+a frame from the OME-Zarr store only when it is shown, so memory stays flat
+however long the run; scrubbing through time reads from disk.
 
 | Option | What it does |
 | --- | --- |
