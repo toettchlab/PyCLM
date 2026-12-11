@@ -129,25 +129,57 @@ class ChannelStack:
             self.layer.refresh()
         self.loaded.add((p, i))
         self.newest = (p, i)
+        if i >= self.latest.get(p, -1):
+            self.latest[p] = i
 
     newest: tuple[int, int] | None = None
     channel: str = ""
+    latest: dict[int, int] = field(default_factory=dict)  # position -> newest i
 
-    def reset_contrast(self) -> None:
+    # auto-contrast moves only when the data move this far (fraction of the range)
+    CONTRAST_TOLERANCE = 0.2
+
+    def contrast_from_data(self) -> tuple[float, float] | None:
         """
-        Contrast from the newest frame stored, not from the slice on screen:
-        with positions of different cadence the slice shown can be an empty
-        position of this layer, which would set the limits to (0, 1).
+        Limits from the newest frame of every position together (0.5th and
+        99.8th percentiles), so they do not jump each time a frame from a
+        brighter or dimmer position arrives, and one hot pixel does not set
+        them. Not from the slice on screen, which can be an empty position.
+        """
+        if not self.latest:
+            return None
+        samples = [
+            np.asarray(self.layer.data[p, i, ::4, ::4]).ravel()
+            for p, i in self.latest.items()
+        ]
+        values = np.concatenate(samples)
+        lo, hi = (float(v) for v in np.percentile(values, (0.5, 99.8)))
+        if hi <= lo:
+            hi = lo + 1
+        return lo, hi
+
+    def reset_contrast(self, force: bool = True) -> None:
+        """
+        Set the limits from the data. ``force=False`` (a new frame arrived)
+        leaves them unchanged unless the data moved by more than
+        ``CONTRAST_TOLERANCE`` of the current range, so the image does not
+        flicker as frames come in.
         """
         self._resetting = True
         try:
-            if self.newest is None:
+            limits = self.contrast_from_data()
+            if limits is None:
                 self.layer.reset_contrast_limits()
                 return
-            frame = np.asarray(self.layer.data[self.newest])
-            lo, hi = float(frame.min()), float(frame.max())
-            if hi <= lo:
-                hi = lo + 1
+            lo, hi = limits
+            if not force:
+                old_lo, old_hi = self.layer.contrast_limits
+                span = max(old_hi - old_lo, 1e-9)
+                if (
+                    abs(lo - old_lo) <= self.CONTRAST_TOLERANCE * span
+                    and abs(hi - old_hi) <= self.CONTRAST_TOLERANCE * span
+                ):
+                    return
             self.layer.contrast_limits_range = (
                 min(lo, self.layer.contrast_limits_range[0]),
                 max(hi, self.layer.contrast_limits_range[1]),
@@ -689,7 +721,7 @@ class ViewerApp:
             changed |= e.refresh()
         for stack in changed:
             if stack.auto_contrast:
-                stack.reset_contrast()
+                stack.reset_contrast(force=False)
         if self.controls.auto_contrast.isChecked() and not all(
             s.auto_contrast for s in self.stacks.channels.values()
         ):

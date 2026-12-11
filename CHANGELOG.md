@@ -15,7 +15,9 @@
   read again when it changes. Imaging channels are blended
   additively, one color per channel name when there are several, so a
   group with no frame at the viewed position no longer hides the others;
-  auto-contrast uses the newest frame instead of the slice on screen.
+  auto-contrast uses the newest frame of every position together (robust
+  percentiles) and moves only when the data change by over 20 %, so the
+  image does not flicker as frames arrive.
 
 - **`[hooks]` in `pyclm_config.toml`.** `on_start` commands run before the
   microscope is loaded (a failure stops the run); `on_exit` commands run

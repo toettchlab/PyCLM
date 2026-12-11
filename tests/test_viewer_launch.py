@@ -200,3 +200,50 @@ def test_annotations_parse_and_watch(tmp_path):
     assert watched.poll()
     assert watched.current.problems
     assert watched.current.wells == []
+
+
+# ---------------------------------------------------------- auto-contrast
+class _FakeLayer:
+    def __init__(self):
+        self.data = np.zeros((1, 1, 128, 128), np.uint16)
+        self.contrast_limits = (0.0, 1.0)
+        self.contrast_limits_range = (0.0, 1.0)
+
+    def refresh(self):
+        pass
+
+    def reset_contrast_limits(self):
+        pass
+
+
+def test_auto_contrast_does_not_jump_with_each_frame():
+    pytest.importorskip("napari")
+    from pyclm.gui.gui_controller import ChannelStack
+
+    rng = np.random.default_rng(0)
+    stack = ChannelStack("imaging/545", 1, 0, _FakeLayer())
+
+    def frame(level):
+        img = rng.normal(level, level * 0.05, (128, 128)).clip(0)
+        img[0, 0] = 60000  # one hot pixel
+        return img.astype(np.uint16)
+
+    # two positions of different brightness, frames arriving in turn
+    stack.put(0, 0, frame(1000))
+    stack.put(1, 0, frame(3000))
+    stack.reset_contrast()
+    first = stack.layer.contrast_limits
+    assert first[1] < 10000  # the hot pixel does not set the top
+    seen = {first}
+    for i in range(1, 6):
+        for p, level in ((0, 1000), (1, 3000)):
+            stack.put(p, i, frame(level))
+            stack.reset_contrast(force=False)
+            seen.add(stack.layer.contrast_limits)
+    assert seen == {first}  # same data, same limits: no flicker
+
+    # the data really change (brighter by half): the limits follow
+    for p, level in ((0, 1500), (1, 4500)):
+        stack.put(p, 6, frame(level))
+    stack.reset_contrast(force=False)
+    assert stack.layer.contrast_limits[1] > first[1] * 1.3
