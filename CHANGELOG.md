@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **`position_mover = "pfs_keep"`**: a Nikon PFS mover that leaves a running
+  lock alone. When focus maintenance is locked at the position's offset, a
+  visit is an XY move and a wait for the lock: no z moves, no offset write, no
+  repeated "On" (a z move with the PFS on drops the lock, so the PFS display
+  flickered off and on at every field). If the PFS is off, at another offset,
+  or not locked again within 3 s, the visit falls back to the full `"pfs"`
+  move. The locked z is still returned, so stored z positions keep following
+  the plate. On the Ti2-E (2026-12-11): 0.55 s per visit against 1.69 s, 0
+  fallbacks in 72 test visits, a 270-tile scout and a 15 min run.
+  `RealMicroscopeCore` gained `getAutoFocusOffset` and `getXYStageDevice`.
 - **More than one DMD per run** (docs/multi-slm-design.md). Each DMD
   beyond MicroManager's default SLM gets an `[slm.<label>]` table in
   `pyclm_config.toml`, keyed by its MicroManager device label, with its own
