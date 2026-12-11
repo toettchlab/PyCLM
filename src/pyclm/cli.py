@@ -3,7 +3,7 @@ The ``pyclm`` command.
 
 ::
 
-    pyclm run <dir> [--config FILE] [--dry] [--gui | --detached] [--no-check | --force]
+    pyclm run <dir> [--config FILE] [--dry] [--gui | --detached [--wait-s S]] [--no-check | --force]
     pyclm watch <dir> [--every-s S] [--once] [--images] [--on-flag CMD] [--then CMD]
     pyclm check <dir> [--config FILE] [--mm-config FILE] [--dry] [--fix]
     pyclm preview <dir> <experiment> (--image FILE | --snap) [--config FILE] [--out DIR] [--t N | --t A:B[:STEP]]
@@ -57,6 +57,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="check, then start the run in its own process and return; closing "
         "this terminal or agent does not stop it (output in <dir>/detached.log)",
+    )
+    p.add_argument(
+        "--wait-s",
+        type=float,
+        default=60.0,
+        help="with --detached: wait up to this long for the run to get past "
+        "loading the hardware, and report a crash at start-up (0: return at once)",
     )
     g = p.add_mutually_exclusive_group()
     g.add_argument("--no-check", action="store_true", help="skip the check")
@@ -364,6 +371,14 @@ def _run_detached(args) -> int:
             return 1
     started = launch(directory, args.config, dry=args.dry)
     print(started.text())
+    wait_s = float(getattr(args, "wait_s", 0) or 0)
+    if wait_s > 0:
+        from .detach import wait_for_start
+
+        check = wait_for_start(started, wait_s)
+        print(check.text())
+        if check.state == "exited":
+            return 1
     return 0
 
 

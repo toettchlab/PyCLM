@@ -65,11 +65,13 @@ class Controller:
         pattern_policy: str = "on_change",
         acquisition: dict | None = None,
         parallel_device_initialization: bool = True,
+        device_working_dir: str | None = None,
     ):
         if not dry:
             # Applies if config specifies that a real microscope is in use
             self.core = RealMicroscopeCore(
-                parallel_device_initialization=parallel_device_initialization
+                parallel_device_initialization=parallel_device_initialization,
+                device_working_dir=device_working_dir,
             )
         else:
             if dry_image_source is None:

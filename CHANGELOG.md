@@ -18,6 +18,47 @@
   through its own DMD's affine; `pyclm check`, `pyclm preview` and the
   OME-Zarr store handle the planes.
 
+Fixes and changes from the first PyCLM setup outside the Toettcher lab
+(Hughes lab, 2026-12-04).
+
+- **Fixed: a late pattern could show another experiment's light.** When the
+  SLM buffer did not answer within 5 s, the microscope kept whatever pattern
+  was on the DMD, even one made for another experiment, so an unlit position
+  could be lit with its neighbor's pattern. The current pattern is now kept
+  only if it belongs to the same experiment; otherwise a blank one is shown,
+  logged, and counted in the end-of-run summary.
+- **Devices load with the Micro-Manager folder as the working folder.** Vendor
+  adapters that load an SDK from the working folder (the Mightex Polygon)
+  failed in `pyclm run --detached`, which runs in the experiment directory.
+  New `pyclm_config.toml` key `device_working_dir` (default: the Micro-Manager
+  folder; `"."` keeps the old behavior).
+- **`[stimulation] order = "last"`** images each timepoint before its light;
+  the DMD handshake then comes just before the stimulation frame. The default
+  `"first"` is unchanged.
+- **Pattern overlays show only what the DMD reaches.** The viewer, movie,
+  ImageJ export and `pyclm preview` overlays mask the camera-space pattern
+  to the DMD's reach (`pyclm.io.export.dmd_reach`); preview outlines the
+  edge and reports the reachable lit fraction. Stored data are unchanged.
+- **Device properties of devices whose labels contain a dash** are written
+  `"Device::Property"` (`"Dev1-AO0::Voltage" = 0.3`).
+- **`pyclm run --detached` reports a crash at start-up.** It waits up to
+  `--wait-s` (default 60 s) for the run's first `status.json`, and prints
+  the end of `detached.log` and exits 1 if the run stopped first.
+- **Skills:** camera-to-stage orientation in bring-up, a spot-grid fallback
+  for the DMD calibration, writing a new `.cfg` when asked, a scout recipe
+  in `pyclm-run`, plate-map and focus questions once per session, and
+  closing the first day through its last run.
+- **`position_mover = "pfs_keep"`**: a Nikon PFS mover that leaves a running
+  lock alone. When focus maintenance is locked at the position's offset, a
+  visit is an XY move and a wait for the lock: no z moves, no offset write, no
+  repeated "On" (a z move with the PFS on drops the lock, so the PFS display
+  flickered off and on at every field). If the PFS is off, at another offset,
+  or not locked again within 3 s, the visit falls back to the full `"pfs"`
+  move. The locked z is still returned, so stored z positions keep following
+  the plate. On the Ti2-E (2026-12-11): 0.55 s per visit against 1.69 s, 0
+  fallbacks in 72 test visits, a 270-tile scout and a 15 min run.
+  `RealMicroscopeCore` gained `getAutoFocusOffset` and `getXYStageDevice`.
+  
 ## 1.2.0 — 2026-11-29 (detached runs, watch, run record)
 
 - **Removed:** the `gui` console command (use `pyclm gui`); the lab's own

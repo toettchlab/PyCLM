@@ -167,9 +167,13 @@ def test_slm_reply_that_arrives_early_is_kept_for_its_event():
     assert microscope.current_pattern_id == "b"
 
 
-def test_slm_handshake_timeout_keeps_current_pattern(caplog):
-    _aq, microscope, _ = make_microscope()
-    microscope.current_pattern_id = "previous"
+def test_slm_handshake_timeout_keeps_own_pattern(caplog):
+    aq, microscope, _ = make_microscope()
+    first = UpdatePatternEvent("exp.00")
+    aq.slm_to_microscope.put(
+        EventSLMPattern(first.id, np.ones((8, 8), np.uint8), "own")
+    )
+    microscope.handle_update_pattern_event(first, slm_await_s=1.0)
     update = UpdatePatternEvent("exp.00")
 
     with caplog.at_level(logging.WARNING):
@@ -177,9 +181,38 @@ def test_slm_handshake_timeout_keeps_current_pattern(caplog):
         microscope.handle_update_pattern_event(update, slm_await_s=0.05)
         elapsed = perf_counter() - start
 
-    assert microscope.current_pattern_id == "previous"
+    assert microscope.current_pattern_id == "own"
     assert 0.04 <= elapsed < 1.0
-    assert "keeping the current pattern" in caplog.text
+    assert "keeping its current pattern" in caplog.text
+
+
+def test_late_pattern_never_shows_another_experiments_light(caplog):
+    """A late pattern for one experiment must not leave the previous
+    experiment's pattern on the DMD (Hughes lab report, 2026-12-08)."""
+    aq, microscope, core = make_microscope()
+    lit = UpdatePatternEvent("bar.00")
+    aq.slm_to_microscope.put(EventSLMPattern(lit.id, np.ones((8, 8), np.uint8), "bar"))
+    microscope.handle_update_pattern_event(lit, slm_await_s=1.0)
+    assert core._slm_image.max() == 1
+
+    late = UpdatePatternEvent("cells.00")
+    with caplog.at_level(logging.WARNING):
+        microscope.handle_update_pattern_event(late, slm_await_s=0.05)
+
+    assert core._slm_image.max() == 0
+    assert microscope.current_pattern_id == 0
+    assert microscope.late_blanks == 1
+    assert "belongs to bar.00" in caplog.text
+    assert "late pattern(s) replaced" in microscope.summary()
+
+
+def test_late_first_pattern_is_blank():
+    _aq, microscope, core = make_microscope()
+    microscope.handle_update_pattern_event(
+        UpdatePatternEvent("exp.00"), slm_await_s=0.05
+    )
+    assert core._slm_image is not None
+    assert core._slm_image.max() == 0
 
 
 def test_position_update_reports_z_correction():
@@ -342,3 +375,73 @@ def test_config_groups_already_set_are_not_set_again(reapply):
     core.set_configs.clear()
     microscope.handle_config_update([ConfigGroup("LightPath", "Fluor")])
     assert core.set_configs == [("LightPath", "Fluor")]
+
+
+class _MoveCountingCore(SimulatedMicroscopeCore):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.z_moves = []
+        self.offsets = []
+        self.maintenance = []
+
+    def setPosition(self, z):
+        self.z_moves.append(z)
+        super().setPosition(z)
+
+    def setAutoFocusOffset(self, offset):
+        self.offsets.append(offset)
+        super().setAutoFocusOffset(offset)
+
+    def setProperty(self, device, prop, value):
+        if (device, prop) == ("PFS", "FocusMaintenance"):
+            self.maintenance.append(value)
+        super().setProperty(device, prop, value)
+
+
+def test_pfs_keep_lock_moves_only_xy_when_locked_at_the_offset():
+    """Session 11: with the PFS locked at the same offset, a visit is an xy move and a lock wait."""
+    from pyclm.core.position_mover import PFSKeepLockMover
+
+    core = _MoveCountingCore(FakeImageSource((16, 16)))
+    mover = PFSKeepLockMover()
+    first = MicroscopePosition(1.0, 2.0, 3.0, extras={"PFSOffset": 10025.0})
+    mover.move_to(first, core)  # PFS off at the start: full move
+    assert core.z_moves
+    assert core.offsets == [10025.0]
+    assert core.maintenance == ["On"]
+    core.z_moves.clear(), core.offsets.clear(), core.maintenance.clear()
+    mover.move_to(
+        MicroscopePosition(5.0, 6.0, 3.0, extras={"PFSOffset": 10025.0}), core
+    )
+    assert core.getXYPosition() == (5.0, 6.0)
+    assert core.z_moves == []
+    assert core.offsets == []
+    assert core.maintenance == []
+
+
+def test_pfs_keep_lock_full_move_at_another_offset_or_lost_lock():
+    from pyclm.core.position_mover import PFSKeepLockMover
+
+    core = _MoveCountingCore(FakeImageSource((16, 16)))
+    mover = PFSKeepLockMover()
+    mover.KEEP_LOCK_S = 0.05
+    mover.move_to(
+        MicroscopePosition(1.0, 2.0, 3.0, extras={"PFSOffset": 10025.0}), core
+    )
+    core.z_moves.clear(), core.offsets.clear()
+    mover.move_to(MicroscopePosition(1.0, 2.0, 3.0, extras={"PFSOffset": 9725.0}), core)
+    assert core.offsets == [9725.0]
+    assert core.z_moves
+
+    core.z_moves.clear()
+    real_xy = core.setXYPosition
+
+    def xy_drops_lock(x, y):  # the lock does not come back after the xy move
+        real_xy(x, y)
+        SimulatedMicroscopeCore.setProperty(
+            core, "PFS", "PFS Status", "0000000000000000"
+        )
+
+    core.setXYPosition = xy_drops_lock
+    mover.move_to(MicroscopePosition(7.0, 8.0, 3.0, extras={"PFSOffset": 9725.0}), core)
+    assert core.z_moves  # fell back to the full visit

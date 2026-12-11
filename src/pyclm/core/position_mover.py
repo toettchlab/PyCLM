@@ -143,9 +143,68 @@ class PFSPositionMover(PositionMover):
             logger.warning(f"restarting PFS focus maintenance failed: {e}")
 
 
+class PFSKeepLockMover(PFSPositionMover):
+    """
+    PFS mover that leaves a running lock alone.
+
+    When focus maintenance is already locked at the position's offset, it only
+    moves XY and waits for the lock to settle: no z moves, no offset write and
+    no repeated "On" (on the Ti2 a z move with the PFS on drops the lock, which
+    shows as the PFS switching off and on at every field). If the lock is not
+    back within ``KEEP_LOCK_S``, or the PFS is off, out of lock or at another
+    offset, it falls back to the full ``PFSPositionMover`` visit.
+    """
+
+    KEEP_LOCK_S = 3.0
+    OFFSET_TOLERANCE = 0.5
+
+    def _locked_at(self, core, pfs_offset) -> bool:
+        try:
+            if (
+                core.getProperty(self.PFS_DEVICE, self.PFS_STATUS_PROPERTY)
+                != self.PFS_LOCKED_VALUE
+            ):
+                return False
+            if core.getProperty(self.PFS_DEVICE, self.PFS_MAINTENANCE_PROPERTY) != "On":
+                return False
+            if (
+                pfs_offset is not None
+                and abs(core.getAutoFocusOffset() - float(pfs_offset))
+                > self.OFFSET_TOLERANCE
+            ):
+                return False
+        except Exception as e:
+            logger.warning(f"cannot read the PFS state ({e}); full move")
+            return False
+        return True
+
+    def move_to(self, position, core) -> tuple[bool, float]:
+        start = time()
+        if not self._locked_at(core, position.extras.get("PFSOffset")):
+            return super().move_to(position, core)
+
+        logger.info(f"PFS locked: moving to xy ({position.x}, {position.y}) only")
+        core.setXYPosition(position.x, position.y)
+        core.waitForDevice(core.getXYStageDevice())
+        lock_start = time()
+        while (
+            core.getProperty(self.PFS_DEVICE, self.PFS_STATUS_PROPERTY)
+            != self.PFS_LOCKED_VALUE
+        ):
+            if time() - lock_start > self.KEEP_LOCK_S:
+                logger.warning(
+                    f"PFS lock not back {self.KEEP_LOCK_S:.1f}s after the xy move; full move"
+                )
+                return super().move_to(position, core)
+            sleep(self.PFS_POLL_S)
+        logger.info(f"move+focus (lock kept) took {time() - start:.3f}s")
+        return True, core.getZPosition()
+
+
 MOVERS: dict[str, type[PositionMover]] = {
     "basic": BasicPositionMover,
     "pfs": PFSPositionMover,
+    "pfs_keep": PFSKeepLockMover,
 }
 
 

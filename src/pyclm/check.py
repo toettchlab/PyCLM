@@ -31,6 +31,7 @@ from .schema import (
     PyclmConfig,
     ScheduleConfig,
     dmd_footprint,
+    split_device_property,
 )
 
 logger = logging.getLogger(__name__)
@@ -1092,7 +1093,7 @@ def check_directory(
                         f"(presets: {', '.join(mm.presets(group)) or 'none'})",
                     )
             for key in sorted(cfg.device_properties_used()):
-                device, prop = key.split("-", 1)
+                device, prop = split_device_property(key)
                 known = mm.has_property(device, prop)
                 if known is False:
                     report.error(
