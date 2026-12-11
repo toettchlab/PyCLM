@@ -79,10 +79,10 @@ def test_detached_launch_refuses_while_locked(lock_dir, tmp_path):
 # ---------------------------------------------------------------- record
 @pytest.fixture(scope="module")
 def recorded_demo(tmp_path_factory):
+    import importlib
+
     from pyclm.demo import create_demo
     from pyclm.run_pyclm import run_pyclm
-
-    import importlib
 
     rp = importlib.import_module("pyclm.run_pyclm")
 

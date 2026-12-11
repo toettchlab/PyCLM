@@ -12,11 +12,11 @@ marker; no segmentation) and scores it:
 
 - **confluence**: the fraction of the tile covered by tissue. The frame is
   blurred over about 5 µm so nuclei and cell borders fill in; a pixel is
-  tissue above ``floor + 0.3 × (median − floor)``, where the floor is the 1st
+  tissue above ``floor + 0.3 * (median - floor)``, where the floor is the 1st
   percentile of the well's tiles and the median the well's median tile.
 - **density**: the tile's mean signal above the floor, relative to the
   well's median tile (1 = typical for the well).
-- **evenness**: the spread of that signal over a 4 × 4 grid of blocks of the
+- **evenness**: the spread of that signal over a 4 x 4 grid of blocks of the
   tile (coefficient of variation); low is flat.
 
 Tiles with confluence under ``--min-confluence`` are not picked. The rest
@@ -100,7 +100,9 @@ def score_tiles(
             density = float(above.mean() / span)
             h, w = above.shape
             blocks = [
-                above[i * h // 4 : (i + 1) * h // 4, j * w // 4 : (j + 1) * w // 4].mean()
+                above[
+                    i * h // 4 : (i + 1) * h // 4, j * w // 4 : (j + 1) * w // 4
+                ].mean()
                 for i in range(4)
                 for j in range(4)
             ]

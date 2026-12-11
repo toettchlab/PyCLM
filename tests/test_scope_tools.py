@@ -54,14 +54,17 @@ def test_pulse_on_the_virtual_microscope(demo, monkeypatch):
 
     monkeypatch.setattr(st.time, "sleep", lambda s: None)
     said = []
-    fired = st.light_pulses(demo, count=2, ms=1, gap_s=0, settle_s=0, dry=True, say=said.append)
+    fired = st.light_pulses(
+        demo, count=2, ms=1, gap_s=0, settle_s=0, dry=True, say=said.append
+    )
     assert fired == 4  # 2 whole-field + 2 bar pulses
     assert "DMD blank" in said
 
 
 def test_bar_image():
     img = bar_image((10, 80), 20, 5)
-    assert img[0, :5].min() == 255 and img[0, 5:20].max() == 0
+    assert img[0, :5].min() == 255
+    assert img[0, 5:20].max() == 0
     assert img[0, 20:25].min() == 255
 
 
@@ -101,7 +104,9 @@ def test_pick_on_a_dry_run(tmp_path_factory):
     d = tmp_path_factory.mktemp("pick") / "demo"
     create_demo(d)
     run_pyclm(d, dry=True)
-    code = cli.main(["pick", str(d), "--n", "bar=1", "cells=1", "--min-confluence", "0"])
+    code = cli.main(
+        ["pick", str(d), "--n", "bar=1", "cells=1", "--min-confluence", "0"]
+    )
     assert code == 0
     data = json.loads((d / "picks" / "picks.json").read_text())
     assert len(data["picks"]) == 2

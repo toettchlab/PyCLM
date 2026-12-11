@@ -116,7 +116,9 @@ def busiest_timepoint(schedule, settle_s: float, move_s: float):
         plan = AcquisitionPlan.from_schedule(schedule, {})
     except Exception:
         return None
-    est = [plan.estimate_timepoint_s(t, settle_s, move_s) for t in range(plan.timepoints)]
+    est = [
+        plan.estimate_timepoint_s(t, settle_s, move_s) for t in range(plan.timepoints)
+    ]
     if not est:
         return None
     t = int(np.argmax(est))
@@ -235,7 +237,7 @@ def light_pulses(
     core = None
     device = None
     try:
-        config, core, schedule, mover = _open(directory, config_path, dry)
+        _, core, schedule, mover = _open(directory, config_path, dry)
         names = list(schedule.experiments)
         exp_name = experiment or next(
             (n for n in names if schedule.experiments[n].stimulation is not None), None

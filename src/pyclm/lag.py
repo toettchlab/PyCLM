@@ -36,6 +36,7 @@ import datetime
 import json
 import time
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 
 from .commands import write_command
@@ -68,7 +69,7 @@ def growing_over(rounds: list[float], n: int, threshold_s: float) -> bool:
     if len(rounds) < n + 1 or rounds[-1] <= threshold_s:
         return False
     tail = rounds[-(n + 1) :]
-    return all(b > a for a, b in zip(tail, tail[1:]))
+    return all(b > a for a, b in pairwise(tail))
 
 
 def _log(directory: Path, entry: dict) -> None:
@@ -107,7 +108,9 @@ def follow(
         if status is not None:
             if status.get("done"):
                 if pending:
-                    say(f"lag: the run ended before the stop of {pending[0]} was applied")
+                    say(
+                        f"lag: the run ended before the stop of {pending[0]} was applied"
+                    )
                 return stopped
             # without --act nothing is stopped, so every experiment still counts
             current = max(current, lag_s(status, set(stopped) if s.act else set()))

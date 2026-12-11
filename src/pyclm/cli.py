@@ -314,7 +314,9 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="WELL=N",
         help="fields wanted per well (positions are named <well>.<anything>)",
     )
-    p.add_argument("--channel", default=None, help="the channel to blur (default: first)")
+    p.add_argument(
+        "--channel", default=None, help="the channel to blur (default: first)"
+    )
     p.add_argument(
         "--min-gap-um",
         type=float,

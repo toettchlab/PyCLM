@@ -59,7 +59,8 @@ def run(tmp_path, lags, **kw):
 
 def test_report_only_writes_no_command(tmp_path):
     stopped, said = run(tmp_path, [0, 130, 150, 170, 190, 210, 230, 250])
-    assert stopped and stopped[0] == "c"
+    assert stopped
+    assert stopped[0] == "c"
     assert not (tmp_path / "commands").exists()
     assert "would stop c" in " ".join(said)
     entries = (tmp_path / "watch" / "lag.jsonl").read_text().splitlines()
