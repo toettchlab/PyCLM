@@ -314,10 +314,4 @@ with the method's constructor.
 
 ### `pyclm_config.toml`
 
-```{pyclm-schema} PyclmConfig
-```
-
-`[output]`:
-
-```{pyclm-schema} OutputConfig
-```
+Every key of the microscope's file is on [`pyclm_config.toml`](pyclm_config.md).

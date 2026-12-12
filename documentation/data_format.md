@@ -24,7 +24,7 @@ export_imagej = false        # true: write ImageJ hyperstacks after the run ends
 PyCLM up to 1.2 could also write its original HDF5 layout (format 1,
 `format = "hdf5"`). 1.3.0 removed that writer; `format = "hdf5"` is now an
 error. Old HDF5 runs stay readable with `pyclm.io` and `pyclm export`
-([The HDF5 layout](#the-hdf5-layout-format-1-read-only)); the live viewer
+([The HDF5 layout](#hdf5-layout)); the live viewer
 opens OME-Zarr only.
 
 ## What an experiment directory contains after a run
@@ -319,6 +319,7 @@ archiving, zip the folder; `zarr` can read a zipped store directly.
 store, the rest copied as is, and a manifest that the copy is checked
 against ([The pyclm command](command_line.md)).
 
+(hdf5-layout)=
 ## The HDF5 layout (format 1, read only)
 
 The original layout, one SWMR file per experiment, written by PyCLM up to

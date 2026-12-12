@@ -1,8 +1,20 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 — 2026-12-12 (OME-Zarr only, scope tools, live viewer)
 
-Scope tools that the plugin now prescribes, and the end-of-run export.
+Two changes a user will notice first:
+
+- **Removed: HDF5 writing.** PyCLM writes OME-Zarr only. The HDF5
+  writer (`HDF5WriterV1`, `core/storage/hdf5_v1.py`) is gone, and
+  `[output] format = "hdf5"` in `pyclm_config.toml` is now an error that says
+  to use `"ome-zarr"` (the default; leaving the line out is enough). The live
+  viewer (`pyclm gui`, `run --gui`) no longer opens `.hdf5` files, and the
+  `gui/debug_viewer.py` HDF5 script is removed. Reading old runs is kept:
+  `pyclm.io.open` / `find_experiments` (new `hdf5=False` to leave them out),
+  `pyclm export` / `convert_hdf5s`, and `make_tif` still read format 1, and a
+  run written by the old writer (`tests/resources/hdf5_format1/`) keeps that
+  tested. The checks that refused HDF5 for grids or several DMDs are gone
+  with it, and the dry-run tests check zarr stores. h5py stays a dependency for reading.
 
 - **ImageJ stacks are off by default** (`[output] export_imagej = false`).
   When a run is set to write them, it writes them after it has unloaded the
@@ -12,6 +24,27 @@ Scope tools that the plugin now prescribes, and the end-of-run export.
   (raw: 0.1st to 99.9th percentile; labels and tracks: 0 to the largest id;
   pattern: 0 to 255) instead of an overlay with fixed ranges. Pixel values
   are unchanged.
+
+### Plugin and documentation
+
+- **Plugin 0.4.0: a record of the person's decisions.** `pyclm-run` keeps
+  `decisions.md` in the session folder (each decision in the person's
+  words, each question asked, each step done by hand), and
+  `pyclm-close-session` writes it into `session_record.md` in every run
+  directory, with counts. The start-of-session note lists recent runs that
+  ended without a session record.
+- **Plugin:** `pyclm-run` checks for PyCLM 1.3 and says what to leave out on
+  1.2; it offers `pyclm pulse` before a session's first run only when the
+  microscope note records light-delivery problems.
+- **Documentation reorganized around Claude Code.** Three parts: *With
+  Claude Code* (setup, a run step by step, what you approve, setting up a
+  microscope, checks before light, following a run from elsewhere),
+  *Reference* (new pages for every `pyclm_config.toml` key, generated from
+  the schema, the live viewer, and troubleshooting), and *Without the
+  plugin*. The docs build passes with `-W` again.
+
+### Scope tools
+
 - **`pyclm timing <dir>`** times a visit to each position with the
   configured mover (no light) and writes `timing/visits.json`; `pyclm check`
   adds the measured visit to its timing budget.
@@ -32,7 +65,9 @@ Scope tools that the plugin now prescribes, and the end-of-run export.
   `pyclm pulse` and `pyclm lag`; bring-up lists `pfs_keep` and what to do
   when the camera cannot see the stimulation light.
 
-### Earlier in this release
+
+### Live viewer, run options and speed
+
 - **Live viewer.** `pyclm run --detached --gui` opens the viewer in a
   process of its own next to the run, and `pyclm gui --detached` reopens
   it; one viewer per directory (`viewer.json`). A viewer opened before the
@@ -78,32 +113,21 @@ Scope tools that the plugin now prescribes, and the end-of-run export.
   microscope is loaded (a failure stops the run); `on_exit` commands run
   after its devices are released, however the run ended. For a rig's
   safe-state steps (light sources off, laser power, camera cooler) without a
-  watcher. See "Commands before and after every run" in First-time setup.
+  watcher. See "Commands before and after every run" in the `pyclm_config.toml` page.
 
 - **Light held on between frames.** `[acquisition] stimulation_timing =
   "hold"` switches the stimulation light on at each stimulation and leaves
   it on, interrupted only while imaging frames are taken (`hold_shutters`,
   `hold_close_for_imaging`). For tools that need constant light. See
-  "Light held on between frames" in First-time setup.
+  "Light held on between frames" in the `pyclm_config.toml` page.
 - **One experiment on several DMDs.** `slm = ["<label>", "<label>"]` in
   `[stimulation]`: the pattern method returns one plane per DMD, each sent
   through its own DMD's affine; `pyclm check`, `pyclm preview` and the
   OME-Zarr store handle the planes.
 
-Fixes and changes from the first PyCLM setup outside the Toettcher lab
-(Hughes lab, 2026-12-04).
+### Fixes and changes from the first setup outside the Toettcher lab
 
-- **Removed: HDF5 writing (1.3.0).** PyCLM writes OME-Zarr only. The HDF5
-  writer (`HDF5WriterV1`, `core/storage/hdf5_v1.py`) is gone, and
-  `[output] format = "hdf5"` in `pyclm_config.toml` is now an error that says
-  to use `"ome-zarr"` (the default; leaving the line out is enough). The live
-  viewer (`pyclm gui`, `run --gui`) no longer opens `.hdf5` files, and the
-  `gui/debug_viewer.py` HDF5 script is removed. Reading old runs is kept:
-  `pyclm.io.open` / `find_experiments` (new `hdf5=False` to leave them out),
-  `pyclm export` / `convert_hdf5s`, and `make_tif` still read format 1, and a
-  run written by the old writer (`tests/resources/hdf5_format1/`) keeps that
-  tested. The checks that refused HDF5 for grids or several DMDs are gone
-  with it, and the dry-run tests check zarr stores. h5py stays a dependency for reading.
+Hughes lab, 2026-12-04.
 
 - **Fixed: a late pattern could show another experiment's light.** When the
   SLM buffer did not answer within 5 s, the microscope kept whatever pattern

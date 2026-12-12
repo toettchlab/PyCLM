@@ -32,7 +32,7 @@ Without it, the skills still work, but sessions start without the note.
 PyCLM itself is installed separately, by the bring-up skill or by hand:
 
 ```bash
-pip install "closed-loop-microscopy[gui]>=1.2"
+pip install "closed-loop-microscopy[gui]>=1.3"
 ```
 
 On a microscope PC that several people share, the lab context's

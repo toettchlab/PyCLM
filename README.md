@@ -26,8 +26,9 @@ claude
 ![](https://raw.githubusercontent.com/toettchlab/PyCLM/main/documentation/imgs/plugin/six_steps.svg "The six steps of a run")
 
 [Using PyCLM with Claude Code](https://pyclm.readthedocs.io/en/latest/agent_skills.html)
-covers setup, launching on a shared microscope PC, each step of a run,
-Remote Control from a Claude project, and a worked example.
+covers setup and launching on a shared microscope PC; [A run, step by
+step](https://pyclm.readthedocs.io/en/latest/agent_run.html) follows a run
+from description to export, with a worked example.
 
 ## How PyCLM works
 
@@ -36,8 +37,8 @@ programming; a new kind of light rule is a small Python class. Microscope
 control, segmentation, tracking, pattern generation and saving run as
 separate processes in parallel, so the microscope rarely waits and the
 number of simultaneous experiments is limited mainly by the hardware. Data
-is written as the run goes (OME-Zarr by default), and ImageJ hyperstacks are
-exported at the end.
+is written as the run goes, as OME-Zarr, and `pyclm export` writes ImageJ
+hyperstacks.
 
 ![](https://raw.githubusercontent.com/toettchlab/PyCLM/main/documentation/imgs/pyclm-overview.png "PyCLM Overview")
 
@@ -45,11 +46,12 @@ exported at the end.
 
 | I want to... | Go to |
 |---|---|
-| Set up and run experiments with Claude Code | **[Using PyCLM with Claude Code](https://pyclm.readthedocs.io/en/latest/agent_skills.html)** |
+| Set up and run experiments with Claude Code | **[Using PyCLM with Claude Code](https://pyclm.readthedocs.io/en/latest/agent_skills.html)**, then [A run, step by step](https://pyclm.readthedocs.io/en/latest/agent_run.html) |
+| Know what Claude asks me to approve | [What you approve](https://pyclm.readthedocs.io/en/latest/agent_approvals.html) |
 | See what light patterns PyCLM can make | **[Method zoo](https://pyclm.readthedocs.io/en/latest/method_zoo.html)**: every built-in pattern method on a sample image, with a `[pattern]` table to copy |
 | Try it without a microscope | The demo below |
-| Set PyCLM up on my microscope | [First-time setup](https://pyclm.readthedocs.io/en/latest/first_time_setup.html) |
-| Write an experiment | [Experiment TOMLs](https://pyclm.readthedocs.io/en/latest/experiment_tomls.html) and [the `pyclm` command](https://pyclm.readthedocs.io/en/latest/command_line.html) |
+| Set PyCLM up on my microscope | [With Claude](https://pyclm.readthedocs.io/en/latest/agent_microscope_setup.html), or [by hand](https://pyclm.readthedocs.io/en/latest/first_time_setup.html) |
+| Look up a command or setting | [The `pyclm` command](https://pyclm.readthedocs.io/en/latest/command_line.html), [`pyclm_config.toml`](https://pyclm.readthedocs.io/en/latest/pyclm_config.html), [Experiment TOMLs](https://pyclm.readthedocs.io/en/latest/experiment_tomls.html) |
 | Write my own light rule | [Custom pattern methods](https://pyclm.readthedocs.io/en/latest/custom_pattern_methods.html) |
 | Open the data from a run | [Data format and export](https://pyclm.readthedocs.io/en/latest/data_format.html) |
 

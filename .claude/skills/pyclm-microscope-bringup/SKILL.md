@@ -128,7 +128,7 @@ the way `RIG.md` says.
 
 ## 3. `pyclm_config.toml`
 
-Every field is documented in `documentation/first_time_setup.md`, §3.
+Every field is documented in `documentation/pyclm_config.md`.
 
 - `affine_transform` (camera to DMD, 2×3) and `slm_shape_h`/`slm_shape_w`
   come from the Projector plugin's calibration on the **unbinned, full**
@@ -169,7 +169,7 @@ Every field is documented in `documentation/first_time_setup.md`, §3.
   table that names the default while other experiments use it). If both
   DMDs share one vendor library, set `parallel_device_initialization =
   false`. Some adapters (MightexPolygon, XCiteLed) need a second copy to
-  drive a second device, so do first light on each DMD on its own. See `documentation/first_time_setup.md`, "More than
+  drive a second device, so do first light on each DMD on its own. See `documentation/pyclm_config.md`, "More than
   one DMD".
 - `camera_roi`: `pyclm check` prints the DMD footprint and suggests it;
   `pyclm run` prints the same suggestion clipped to the sensor, which is

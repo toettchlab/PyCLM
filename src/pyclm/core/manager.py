@@ -210,14 +210,16 @@ class SLMBuffer(BaseProcess):
         self, pattern: np.ndarray, binning=1, experiment_name=None, calibration=None
     ):
         """
-        This function takes a pattern and applies the stored affine transformation
-        :param pattern: np array of type float scaled from 0-1, in coordinates of camera
+        Apply the stored affine transformation to a pattern.
+
+        :param pattern: np array of type float scaled from 0-1, in coordinates
+            of the camera
         :param binning: the camera binning the pattern is at
-        :param experiment_name: the experiment the pattern belongs to; decides the
-            SLM (shape and affine) when the experiment names its own
-        :param calibration: ``(slm_shape, affine)`` to use instead (one DMD of an
-            experiment on several)
-        :return: at_slm_pattern: np array of type uint8, transformed to SLM coordinates
+        :param experiment_name: the experiment the pattern belongs to; decides
+            the SLM (shape and affine) when the experiment names its own
+        :param calibration: ``(slm_shape, affine)`` to use instead (one DMD of
+            an experiment on several)
+        :return: np array of type uint8, transformed to SLM coordinates
         """
         assert self.initialized, (
             "SLMBuffer must be initialized before converting patterns"

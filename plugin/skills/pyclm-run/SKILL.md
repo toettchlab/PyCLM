@@ -15,13 +15,17 @@ asking for the run is the approval.
 
 First, `pyclm --version` (PyCLM before 1.2 has no `--version`; then
 `python -c "import importlib.metadata as m; print(m.version('closed-loop-microscopy'))"`
-with that environment's Python) and `pyclm run --help`. This skill needs PyCLM
-1.2 or later (`run --detached`, `watch`, the run lock and the run record).
-With an older PyCLM:
+with that environment's Python) and `pyclm run --help`. This skill is
+written for PyCLM 1.3 or later. With 1.2, runs work (`run --detached`,
+`watch`, the run lock and the run record) but `pyclm pick`, `timing`,
+`pulse` and `lag` do not exist and `run --detached --gui` does not open the
+viewer: tell the person, recommend updating, and until then scout and pick
+by hand, open the viewer with `pyclm gui <dir>`, and leave out the rest.
+With a PyCLM older than 1.2:
 
 - Tell the person which version you found and where (the full path of
   the `pyclm` you ran), and that it has no `--detached` or `watch`.
-- Recommend installing 1.2 or later in its own folder
+- Recommend installing 1.3 or later in its own folder
   (`pyclm-microscope-bringup`, step 1), not over an environment another
   project uses. Do not upgrade an install you did not make.
 - Do not start a run as a hidden background process to make up for a
@@ -30,6 +34,29 @@ With an older PyCLM:
   `PYTHONUNBUFFERED=1` and its output in a log file. Follow it by reading
   `status.json` and `log.log` in the directory, not its printed output.
   Tell them that closing that terminal stops the run.
+
+## The decisions log
+
+Keep `<session folder>/decisions.md` from the first exchange: one line per
+entry, appended as it happens, never rewritten afterwards.
+
+```
+- 14:08 decision: approved positions B7.1-B7.3 ("Approve the positions.")
+- 14:12 question: asked the bar speed, dose and cadence in one message
+- 14:20 by hand: person focused well B7 in Micro-Manager
+- 16:40 decision: stopped b.02 early ("stop the 120 one, it's drifting")
+```
+
+- **decision**: every choice the person made that the lab's rules or the
+  design skill put to them (positions, design, starting, stopping or
+  dropping fields, leaving data out, changing a running experiment), with
+  their own words in quotes.
+- **question**: each question you asked them, in a few words.
+- **by hand**: each step the person did themselves (focus, sample,
+  Micro-Manager, a fix you could not make).
+
+Local time, no commentary. `pyclm-close-session` copies it into the
+session record.
 
 ## The first run of a project
 
@@ -190,9 +217,10 @@ If the lab context has a microscope note, read its "Check at session
 start" list out first; a known fault (a light source not firing, a stage
 error) changes the plan.
 
-If the microscope note says the camera cannot see the stimulation light
-(an emission filter blocks it), or this is the first session of the day
-after a fault, confirm the light reaches the sample: `pyclm pulse <dir>
+Only when the microscope note records light-delivery problems (a light
+source, shutter or DMD that has failed before, including light lost during
+a run), confirm the light reaches the sample before the first run of the
+session: `pyclm pulse <dir>
 --experiment <name> --position <unused field>` fires whole-field then bar
 pulses through the DMD while the person watches at the eyepiece (or the
 camera images a fluorescent slide). Pick a position no experiment uses.
@@ -386,4 +414,6 @@ pyclm watch <dir_1> --images --then "pyclm run <dir_2> --detached"
   `pyclm export <dir>` when someone wants to open the data in Fiji. The
   stacks hold the raw counts; colors and display ranges are display
   settings only.
-- At the end of the session, use `pyclm-close-session`.
+- When the last planned run of the session has ended, use
+  `pyclm-close-session` before the person leaves; do not wait to be asked.
+  The start-of-session note lists runs that ended without a session record.

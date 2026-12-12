@@ -5,8 +5,9 @@ description: Close a PyCLM session - collect the run records, copy them to the p
 
 # Close a PyCLM session
 
-Two jobs: keep the record of what was run, and pass on what was learned to
-whoever needs it next. Do both before the person leaves; it takes minutes.
+Three jobs: keep the record of what was run and what the person decided,
+and pass on what was learned to whoever needs it next. Do them before the
+person leaves; it takes minutes.
 
 ## 1. Run records
 
@@ -29,7 +30,25 @@ this session:
   movies, parquet tables or exports. Commit only if the person allows it.
 - With no pointer, the record stays with the data; say so.
 
-## 2. What was learned
+## 2. The session record
+
+Write `session_record.md` in each run directory of this session (the same
+file in each, when a session has several runs):
+
+- **Runs**: the one line per run from step 1.
+- **Decisions**: the entries of `<session folder>/decisions.md`
+  (`pyclm-run` keeps it): each decision with its time and the person's
+  words, then the questions you asked and the steps they did by hand.
+  Without that file, reconstruct what you can from this conversation and
+  say it was reconstructed.
+- **Counts**: decisions, questions, steps by hand, and how many runs
+  finished, stopped or failed.
+
+The start-of-session note treats a run directory with `run_record.json`
+and no `session_record.md` as not yet closed. Copy `session_record.md`
+along with the run record in step 1 when the project names a place.
+
+## 3. What was learned
 
 List what this session found out that a later session would otherwise
 have to find again: a workaround, a fault, a setting that worked, a timing,
@@ -48,7 +67,7 @@ error) goes on the note's "Check at session start" list: what, the date,
 who saw it, when to check again. A fixed one is cleared the same way, with
 the evidence.
 
-## 3. Write the proposals
+## 4. Write the proposals
 
 Never edit `lab.md`, `lab.toml` or a microscope note directly, unless the
 person is an admin (or the note's owner) and asks you to. Otherwise:

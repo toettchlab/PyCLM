@@ -110,6 +110,30 @@ def test_a_user_on_a_known_microscope(hook, lab, tmp_path, monkeypatch):
     assert len(out.splitlines()) <= 20
 
 
+def test_runs_without_a_session_record_are_listed(hook, lab, tmp_path, monkeypatch):
+    import os
+    import time
+
+    monkeypatch.setenv("PYCLM_LAB_CONTEXT", str(lab))
+    monkeypatch.setenv("PYCLM_PERSON", "Ben")
+    project = tmp_path / "project"
+    (project / "day1" / "run1").mkdir(parents=True)
+    (project / "day1" / "run2").mkdir()
+    (project / "old" / "run0").mkdir(parents=True)
+    (project / "pyclm_project.md").write_text("# Project\n")
+    for run in ("day1/run1", "day1/run2", "old/run0"):
+        (project / run / "run_record.json").write_text("{}")
+    (project / "day1" / "run2" / "session_record.md").write_text("# closed\n")
+    month_ago = time.time() - 30 * 86400
+    os.utime(project / "old" / "run0" / "run_record.json", (month_ago, month_ago))
+
+    assert hook.unclosed_runs(project) == [project / "day1" / "run1"]
+    out = hook.note(cwd=project / "day1", host="scope-pc")
+    assert "without a session record" in out
+    assert str(project / "day1" / "run1") in out
+    assert "run2" not in out
+
+
 def test_an_admin_elsewhere(hook, lab, tmp_path):
     user_file = tmp_path / "lab_context.toml"
     user_file.write_text(f'path = "{lab.as_posix()}"\nname = "ada"\n')

@@ -116,6 +116,43 @@ def find_project_pointer(start: Path) -> Path | None:
     return None
 
 
+RECENT_DAYS = 14
+
+
+def unclosed_runs(start: Path, depth: int = 3, now: float | None = None) -> list[Path]:
+    """Run directories under ``start`` (``depth`` levels) that ended in the last
+    RECENT_DAYS days (``run_record.json``) and have no ``session_record.md``,
+    the file the pyclm-close-session skill writes. Newest first."""
+    import time
+
+    now = time.time() if now is None else now
+    found = []
+    level = [start]
+    for _ in range(depth + 1):
+        following = []
+        for folder in level:
+            record = folder / "run_record.json"
+            try:
+                if record.is_file():
+                    if (
+                        not (folder / "session_record.md").exists()
+                        and now - record.stat().st_mtime < RECENT_DAYS * 86400
+                    ):
+                        found.append((record.stat().st_mtime, folder))
+                    continue  # a run directory: its subfolders are its data
+                following += [
+                    d
+                    for d in folder.iterdir()
+                    if d.is_dir()
+                    and not d.name.startswith(".")
+                    and d.suffix not in (".zarr", ".hdf5")
+                ]
+            except OSError:
+                continue
+        level = following
+    return [f for _, f in sorted(found, reverse=True)]
+
+
 def note(cwd: Path | None = None, host: str | None = None) -> str:
     settings = user_settings()
     if not settings.get("path"):
@@ -173,6 +210,15 @@ def note(cwd: Path | None = None, host: str | None = None) -> str:
         "- At the end of a session, use the pyclm-close-session skill (runs "
         "leave run_record.json from PyCLM 1.2 on).",
     ]
+    here = Path.cwd() if cwd is None else cwd
+    unclosed = unclosed_runs(pointer.parent if pointer else here)
+    if unclosed:
+        shown = ", ".join(str(p) for p in unclosed[:5])
+        more = f" and {len(unclosed) - 5} more" if len(unclosed) > 5 else ""
+        lines.append(
+            f"- Runs that ended without a session record: {shown}{more}. Tell "
+            "the person and offer the pyclm-close-session skill for them."
+        )
     if role == "user":
         lines.append(
             "- This person is a user: for the admin-only decisions listed in "
