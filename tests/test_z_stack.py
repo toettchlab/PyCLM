@@ -174,15 +174,13 @@ class SeeProjection(PatternMethod):
         return np.zeros(self.pattern_shape, np.float32)
 
 
-def _stack_dir(tmp_path, output_format, z_projection=None):
+def _stack_dir(tmp_path, z_projection=None):
     for name in ("bar10.toml", "bar025.toml", "pyclm_config.toml", "multipoints.xml"):
         shutil.copy(TOMLS / name, tmp_path / name)
     shutil.copy(RESOURCES / "test_schedule.toml", tmp_path / "schedule.toml")
     cfg = (tmp_path / "pyclm_config.toml").read_text()
     (tmp_path / "pyclm_config.toml").write_text(
-        cfg.replace('format = "hdf5"', f'format = "{output_format}"').replace(
-            "export_imagej = true", "export_imagej = false"
-        )
+        cfg.replace("export_imagej = true", "export_imagej = false")
     )
     toml = (tmp_path / "bar10.toml").read_text()
     toml = toml.replace(
@@ -214,9 +212,8 @@ def _run(path):
     )
 
 
-@pytest.mark.parametrize("output_format", ["ome-zarr", "hdf5"])
-def test_dry_run_with_a_z_stack(tmp_path, output_format):
-    path = _stack_dir(tmp_path, output_format)
+def test_dry_run_with_a_z_stack(tmp_path):
+    path = _stack_dir(tmp_path)
     _run(path)
 
     assert RecordStack.seen
@@ -225,20 +222,18 @@ def test_dry_run_with_a_z_stack(tmp_path, output_format):
     assert SeeProjection.seen
     assert all(s == ((h, w), (3, h, w), (h, w)) for s in SeeProjection.seen)
 
-    suffix = ".zarr" if output_format == "ome-zarr" else ".hdf5"
-    exp = open_experiment(next(path.glob(f"bar10*{suffix}")))
+    exp = open_experiment(next(path.glob("bar10*.zarr")))
     group = next(g for g in exp.groups.values() if "545" in g.channels)
     i = group.acquired()[0]
     assert group.stack(i, "545").shape == (3, h, w)
     assert group.frame(i, "545").shape == (h, w)
-    if output_format == "ome-zarr":
-        assert group.z_offsets_um == (-2.0, 0.0, 2.0)
-        # the stimulation frame (saved in bar10.toml) is not stacked
-        stim = next(g for g in exp.groups.values() if g.z_offsets_um is None)
-        assert stim.frame(stim.acquired()[0], stim.channels[-1]).ndim == 2
+    assert group.z_offsets_um == (-2.0, 0.0, 2.0)
+    # the stimulation frame (saved in bar10.toml) is not stacked
+    stim = next(g for g in exp.groups.values() if g.z_offsets_um is None)
+    assert stim.frame(stim.acquired()[0], stim.channels[-1]).ndim == 2
 
 
 def test_z_projection_max_gives_the_method_one_image(tmp_path):
-    _run(_stack_dir(tmp_path, "ome-zarr", z_projection="max"))
+    _run(_stack_dir(tmp_path, z_projection="max"))
     assert RecordStack.seen
     assert all(kind == "2d" and len(shape) == 2 for kind, shape in RecordStack.seen)

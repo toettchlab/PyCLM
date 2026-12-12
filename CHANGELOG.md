@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (1.4.0)
+
+- **Z-stacks.** `z_stack = { from_um, to_um, step_um }` in `[imaging]` (or a
+  channel table; `z_stack = false` turns it off there) takes imaging
+  channels as z-stacks around each position's home z; the stimulation
+  stays one frame at the home z. Segmentation receives the stack
+  (`SegmentationMethod.segment_stack`; Cellpose in 3D, or per slice with
+  `stitch_threshold`), or its maximum projection with
+  `z_projection = "max"`; labels, tracking and pattern methods work in 2D
+  (`PatternContext.raw_stack` gives the stack). OME-Zarr stores a stacked
+  group as `(T, C, Z, Y, X)`; `pyclm.io` readers give projections from
+  `frame` and stacks from `stack`. The `pfs` mover switches focus
+  maintenance off for a stack; `[acquisition] z_settle_seconds` waits
+  after each focus step.
+
 ## 1.3.0 — 2026-12-12 (OME-Zarr only, scope tools, live viewer)
 
 Two changes a user will notice first:

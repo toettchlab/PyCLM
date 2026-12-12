@@ -153,9 +153,7 @@ attribute lists the offsets from the position's home z. Its labels are
 stimulation frame is never stacked. In `pyclm.io`, `group.frame(i, channel)`
 of a stacked group is the maximum projection (so exports, movies, the
 viewer and `pyclm watch` show projections) and `group.stack(i, channel)` the
-stack. In the HDF5 layout a stacked channel's dataset is `(Z, Y, X)`, and
-its attributes `z_offsets_um`, `z_home_um` and `z_positions_um` record the
-offsets and the focus positions the microscope reported.
+stack.
 
 ### The frames table
 
