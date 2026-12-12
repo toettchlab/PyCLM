@@ -103,9 +103,6 @@ Storage
 .. autoclass:: pyclm.core.storage.ome_zarr.OMEZarrWriter
    :show-inheritance:
 
-.. autoclass:: pyclm.core.storage.hdf5_v1.HDF5WriterV1
-   :show-inheritance:
-
 .. autoclass:: pyclm.core.storage.events.EventLog
    :members: record, table, close
 

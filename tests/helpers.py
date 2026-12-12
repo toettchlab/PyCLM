@@ -108,3 +108,36 @@ def drain(queue) -> list:
             items.append(queue.get_nowait())
         except Empty:
             return items
+
+
+def create_fast_demo(directory):
+    """
+    The ``pyclm new --demo`` directory on a test schedule: four timepoints half
+    a second apart instead of ten three seconds apart (a 30 s run), and a short
+    wait for patterns. Everything else is the demo as users get it.
+    """
+    from pyclm.demo import create_demo
+
+    create_demo(directory)
+    schedule = directory / "schedule.toml"
+    text = schedule.read_text()
+    for old, new in (
+        ("steps = 10", "steps = 4"),
+        ("interval_seconds = 3", "interval_seconds = 0.5"),
+    ):
+        assert old in text, f"the demo schedule no longer has {old!r}"
+        text = text.replace(old, new)
+    schedule.write_text(text)
+    short_pattern_wait(directory)
+
+
+def short_pattern_wait(directory):
+    """
+    ``slm_await_seconds = 0.5`` in a directory's pyclm_config.toml. The demo's
+    closed-loop experiment is stimulated before its first image exists, and the
+    microscope waits out the 5 s default for that pattern; 0.5 s ends the same.
+    """
+    config = directory / "pyclm_config.toml"
+    text = config.read_text()
+    assert "slm_await_seconds" not in text
+    config.write_text("slm_await_seconds = 0.5\n" + text)

@@ -177,10 +177,28 @@ def run_pyclm(
     started = now()
     record = {"config_path": config_path}
     error = None
+    to_export = []
+    config = None
+    c = None
+    hook_results: list[dict] = []
     try:
         config = PyclmConfig.from_file(config_path)
         logger.info(f"loaded config from {config_path}")
         record["mm_config_path"] = config.config_path
+
+        # [hooks] on_start: the rig's commands before the microscope is loaded;
+        # one that fails stops the run
+        if _hooks_apply(config, dry):
+            from .hooks import run_hooks
+
+            hook_results += run_hooks(
+                config.hooks.on_start,
+                hook="on_start",
+                run_dir=experiment_directory,
+                cwd=config_path.parent,
+                timeout_s=config.hooks.timeout_seconds,
+                stop_on_failure=True,
+            )
 
         # custom methods: installed entry points and the configuration's `methods`;
         # the ones passed in code win
@@ -227,11 +245,13 @@ def run_pyclm(
             position_mover=position_mover,
             dry_image_source=dry_image_source,
             settle_time_s=settle_time_s,
+            slm_await_s=config.slm_await_seconds,
             reapply_config_groups=config.reapply_config_groups,
             acquisition=config.acquisition.model_dump(),
             storage_format=storage_format,
             pattern_policy=pattern_policy,
             parallel_device_initialization=config.parallel_device_initialization,
+            device_working_dir=_device_working_dir(config, config_path),
         )
 
         # register any custom methods
@@ -303,20 +323,84 @@ def run_pyclm(
 
         c.run()
         record["outputs"] = c.outbox.writer.output_paths()
-
         if export_imagej:
-            export_outputs(c.outbox.writer.output_paths().values())
+            to_export = list(record["outputs"].values())
+        # the run is over: free the hardware before the lock goes, so the next
+        # run (a chain's `pyclm watch --then`) can load the devices at once
+        release_hardware(c.core)
     except BaseException as e:
         error = e
         raise
     finally:
         try:
+            hook_results += _exit_hooks(
+                config, c, dry, experiment_directory, error, config_path
+            )
+            if hook_results:
+                record["hooks"] = hook_results
             write_run_record(
                 experiment_directory, started=started, dry=dry, error=error, **record
             )
         finally:
             if lock is not None:
                 lock.release()
+
+    # the ImageJ export reads the finished stores and can take minutes; it runs
+    # after the lock is released so it never holds up the next run
+    if to_export:
+        export_outputs(to_export)
+
+
+def release_hardware(core) -> None:
+    """Unload the Micro-Manager devices at the end of a run; failures are logged."""
+    unload = getattr(core, "unloadAllDevices", None)
+    if unload is None:
+        return
+    try:
+        unload()
+        logger.info("devices unloaded")
+    except Exception as e:
+        logger.warning(f"unloading the devices at the end of the run failed: {e}")
+
+
+def _hooks_apply(config, dry: bool) -> bool:
+    return config is not None and (not dry or config.hooks.run_on_dry)
+
+
+def _exit_hooks(config, controller, dry, directory, error, config_path) -> list[dict]:
+    """
+    ``[hooks] on_exit``, however the run ended: first release the microscope
+    (the commands may need its devices), then run every command; failures are
+    logged, never raised.
+    """
+    if not _hooks_apply(config, dry) or not config.hooks.on_exit:
+        return []
+    from .hooks import run_hooks
+    from .run_record import _read_json, outcome_of
+
+    if controller is not None:
+        unload = getattr(controller.core, "unloadAllDevices", None)
+        if unload is not None:
+            try:
+                unload()
+                logger.info("[hooks] released the microscope's devices")
+            except Exception as e:
+                logger.error(f"[hooks] could not release the devices: {e!r}")
+    outcome = outcome_of(_read_json(Path(directory) / "status.json"), error)
+    if isinstance(error, KeyboardInterrupt):
+        outcome = "interrupted"
+    try:
+        return run_hooks(
+            config.hooks.on_exit,
+            hook="on_exit",
+            run_dir=directory,
+            cwd=Path(config_path).parent,
+            timeout_s=config.hooks.timeout_seconds,
+            outcome=outcome,
+        )
+    except Exception as e:
+        logger.error(f"[hooks] on_exit failed: {e!r}", exc_info=True)
+        return []
 
 
 def export_outputs(paths) -> list[Path]:
@@ -335,3 +419,16 @@ def export_outputs(paths) -> list[Path]:
             f"exported {len(written)} ImageJ stack(s): {', '.join(p.name for p in written)}"
         )
     return written
+
+
+def _device_working_dir(config, config_path: Path) -> str | None:
+    """``device_working_dir`` of pyclm_config.toml, relative to that file; None: the default."""
+    value = config.device_working_dir
+    if value is None:
+        return None
+    if value == ".":
+        return "."
+    path = Path(value)
+    if not path.is_absolute():
+        path = Path(config_path).parent / path
+    return str(path)

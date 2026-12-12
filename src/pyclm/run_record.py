@@ -193,6 +193,7 @@ def build_record(
     outputs: dict | None = None,
     error: BaseException | None = None,
     argv: list[str] | None = None,
+    hooks: list[dict] | None = None,
 ) -> dict:
     directory = Path(directory)
     ended = now() if ended is None else ended
@@ -238,6 +239,8 @@ def build_record(
             name: {"path": str(path), "bytes": size_bytes(path)}
             for name, path in (outputs or {}).items()
         },
+        # [hooks] commands: command, return code, seconds, error
+        "hooks": list(hooks or []),
     }
     return record
 

@@ -2,19 +2,147 @@
 
 ## Unreleased
 
-- **Z-stacks.** `z_stack = { from_um, to_um, step_um }` in `[imaging]` (or a
-  channel table; `z_stack = false` turns it off there) takes imaging
-  channels as z-stacks around each position's home z; the stimulation
-  stays one frame at the home z. Segmentation receives the stack
-  (`SegmentationMethod.segment_stack`; Cellpose in 3D, or per slice with
-  `stitch_threshold`), or its maximum projection with
-  `z_projection = "max"`; labels, tracking and pattern methods work in 2D
-  (`PatternContext.raw_stack` gives the stack). OME-Zarr stores a stacked
-  group as `(T, C, Z, Y, X)`; `pyclm.io` readers give projections from
-  `frame` and stacks from `stack`. The `pfs` mover switches focus
-  maintenance off for a stack; `[acquisition] z_settle_seconds` waits
-  after each focus step.
+Scope tools that the plugin now prescribes, and the end-of-run export.
 
+- **ImageJ stacks are off by default** (`[output] export_imagej = false`).
+  When a run is set to write them, it writes them after it has unloaded the
+  devices and released the microscope lock, so a chained run (`pyclm watch
+  --then "pyclm run ..."`) is never refused while the stacks are written.
+  The stacks open one channel at a time with display ranges from the data
+  (raw: 0.1st to 99.9th percentile; labels and tracks: 0 to the largest id;
+  pattern: 0 to 255) instead of an overlay with fixed ranges. Pixel values
+  are unchanged.
+- **`pyclm timing <dir>`** times a visit to each position with the
+  configured mover (no light) and writes `timing/visits.json`; `pyclm check`
+  adds the measured visit to its timing budget.
+- **`pyclm pulse <dir>`** fires whole-field and bar pulses through the DMD at
+  one position for a person to watch, for rigs whose camera cannot see the
+  stimulation light.
+- **`pyclm pick <scout> --n WELL=N ...`** proposes fields from a scout by
+  blurring one channel (no segmentation): confluent tiles of typical, even
+  density, apart; writes `picks/picks.png` and tables, and reports wells
+  that come up short.
+- **`pyclm lag <dir> --order ...`** stops experiments in an approved order
+  while a run keeps falling behind; report only without `--act`.
+- **Plugin 0.4.0:** `pyclm-run` asks on a project's first run whether to
+  write ImageJ stacks and whether imaging light could activate the tool
+  before the first scout, offers scouting as optional (positions given by
+  the person, a few random fields, or one well on an immersion objective),
+  and prescribes `pyclm pick`, `pyclm timing`,
+  `pyclm pulse` and `pyclm lag`; bring-up lists `pfs_keep` and what to do
+  when the camera cannot see the stimulation light.
+
+### Earlier in this release
+- **Live viewer.** `pyclm run --detached --gui` opens the viewer in a
+  process of its own next to the run, and `pyclm gui --detached` reopens
+  it; one viewer per directory (`viewer.json`). A viewer opened before the
+  run has written anything adds outputs as they appear. `viewer.py` in the
+  experiment directory adds layers computed from each frame
+  (`pyclm.gui.custom.layer`); `pyclm gui --snapshot out.png` saves the view
+  without a window (`--whole-window` with the dock); `--position`, `--t`.
+  `viewer.toml` names positions (list, minimap, on the image) and draws
+  wells as circles or squares on the minimap (`[view] flip_x` / `flip_y`
+  to match the plate; field names on hover when wells are drawn); it is
+  read again when it changes.
+  A timeline in the Run dock shows progress through the run, light on per
+  experiment from the stored patterns, the `start_min` / `stop_min` window
+  ahead of the run, and the timepoint on screen; click it to go there.
+  The viewer reads frames from the OME-Zarr stores only when they are shown
+  (a small cache per layer) instead of holding the whole run in memory:
+  on a 12-position, 240-timepoint run (2.2 GB) it opened in 5 s instead of
+  110 s and peaked at 0.55 GB of memory instead of 6 GB.
+  It looks for new frames every 15 s (was every second). Imaging channels are blended
+  additively, one color per channel name when there are several, so a
+  group with no frame at the viewed position no longer hides the others;
+  auto-contrast uses the newest frame of every position together (robust
+  percentiles) and moves only when the data change by over 20 %, so the
+  image does not flicker as frames arrive.
+  `[[notes]]` in `viewer.toml` let an agent point at a timepoint or
+  position: a tick on the timeline, a dot on the minimap, a line on the
+  image. The image shows the clock (plan timepoint, time since the start,
+  time the frame was taken), a scale bar in µm, and a `SATURATED` line
+  with the pixel count when a frame on screen is clipped, including a
+  ceiling below full scale (EM gain); the status bar lists positions whose
+  newest frame is clipped.
+
+- **`slm_await_seconds` in `pyclm_config.toml`** (default 5.0, as before):
+  how long the microscope waits at a stimulation for the experiment's
+  pattern before it keeps the experiment's current one or shows a blank one.
+- **Faster test suite** (about 400 s to about 120 s): the dry-run tests no
+  longer sleep the 1 s default settle before each simulated frame, wait 0.5 s
+  instead of 5 s for a closed-loop pattern made before any image exists, and
+  run the demo on a short schedule, once for the tests that only read its
+  outputs.
+
+- **`[hooks]` in `pyclm_config.toml`.** `on_start` commands run before the
+  microscope is loaded (a failure stops the run); `on_exit` commands run
+  after its devices are released, however the run ended. For a rig's
+  safe-state steps (light sources off, laser power, camera cooler) without a
+  watcher. See "Commands before and after every run" in First-time setup.
+
+- **Light held on between frames.** `[acquisition] stimulation_timing =
+  "hold"` switches the stimulation light on at each stimulation and leaves
+  it on, interrupted only while imaging frames are taken (`hold_shutters`,
+  `hold_close_for_imaging`). For tools that need constant light. See
+  "Light held on between frames" in First-time setup.
+- **One experiment on several DMDs.** `slm = ["<label>", "<label>"]` in
+  `[stimulation]`: the pattern method returns one plane per DMD, each sent
+  through its own DMD's affine; `pyclm check`, `pyclm preview` and the
+  OME-Zarr store handle the planes.
+
+Fixes and changes from the first PyCLM setup outside the Toettcher lab
+(Hughes lab, 2026-12-04).
+
+- **Removed: HDF5 writing (1.3.0).** PyCLM writes OME-Zarr only. The HDF5
+  writer (`HDF5WriterV1`, `core/storage/hdf5_v1.py`) is gone, and
+  `[output] format = "hdf5"` in `pyclm_config.toml` is now an error that says
+  to use `"ome-zarr"` (the default; leaving the line out is enough). The live
+  viewer (`pyclm gui`, `run --gui`) no longer opens `.hdf5` files, and the
+  `gui/debug_viewer.py` HDF5 script is removed. Reading old runs is kept:
+  `pyclm.io.open` / `find_experiments` (new `hdf5=False` to leave them out),
+  `pyclm export` / `convert_hdf5s`, and `make_tif` still read format 1, and a
+  run written by the old writer (`tests/resources/hdf5_format1/`) keeps that
+  tested. The checks that refused HDF5 for grids or several DMDs are gone
+  with it, and the dry-run tests check zarr stores. h5py stays a dependency for reading.
+
+- **Fixed: a late pattern could show another experiment's light.** When the
+  SLM buffer did not answer within 5 s, the microscope kept whatever pattern
+  was on the DMD, even one made for another experiment, so an unlit position
+  could be lit with its neighbor's pattern. The current pattern is now kept
+  only if it belongs to the same experiment; otherwise a blank one is shown,
+  logged, and counted in the end-of-run summary.
+- **Devices load with the Micro-Manager folder as the working folder.** Vendor
+  adapters that load an SDK from the working folder (the Mightex Polygon)
+  failed in `pyclm run --detached`, which runs in the experiment directory.
+  New `pyclm_config.toml` key `device_working_dir` (default: the Micro-Manager
+  folder; `"."` keeps the old behavior).
+- **`[stimulation] order = "last"`** images each timepoint before its light;
+  the DMD handshake then comes just before the stimulation frame. The default
+  `"first"` is unchanged.
+- **Pattern overlays show only what the DMD reaches.** The viewer, movie,
+  ImageJ export and `pyclm preview` overlays mask the camera-space pattern
+  to the DMD's reach (`pyclm.io.export.dmd_reach`); preview outlines the
+  edge and reports the reachable lit fraction. Stored data are unchanged.
+- **Device properties of devices whose labels contain a dash** are written
+  `"Device::Property"` (`"Dev1-AO0::Voltage" = 0.3`).
+- **`pyclm run --detached` reports a crash at start-up.** It waits up to
+  `--wait-s` (default 60 s) for the run's first `status.json`, and prints
+  the end of `detached.log` and exits 1 if the run stopped first.
+- **Skills:** camera-to-stage orientation in bring-up, a spot-grid fallback
+  for the DMD calibration, writing a new `.cfg` when asked, a scout recipe
+  in `pyclm-run`, plate-map and focus questions once per session, and
+  closing the first day through its last run.
+- **`position_mover = "pfs_keep"`**: a Nikon PFS mover that leaves a running
+  lock alone. When focus maintenance is locked at the position's offset, a
+  visit is an XY move and a wait for the lock: no z moves, no offset write, no
+  repeated "On" (a z move with the PFS on drops the lock, so the PFS display
+  flickered off and on at every field). If the PFS is off, at another offset,
+  or not locked again within 3 s, the visit falls back to the full `"pfs"`
+  move. The locked z is still returned, so stored z positions keep following
+  the plate. On the Ti2-E (2026-12-11): 0.55 s per visit against 1.69 s, 0
+  fallbacks in 72 test visits, a 270-tile scout and a 15 min run.
+  `RealMicroscopeCore` gained `getAutoFocusOffset` and `getXYStageDevice`.
+  
 ## 1.2.0 — 2026-11-29 (detached runs, watch, run record)
 
 - **Removed:** the `gui` console command (use `pyclm gui`); the lab's own

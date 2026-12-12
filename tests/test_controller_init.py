@@ -21,21 +21,12 @@ def make_controller(**kwargs):
     )
 
 
-@pytest.mark.parametrize(
-    ("storage_format", "suffix"), [("ome-zarr", ".zarr"), ("hdf5", ".hdf5")]
-)
-def test_existing_output_is_rejected_before_models_load(
-    tmp_path, storage_format, suffix
-):
-    controller = make_controller(storage_format=storage_format)
+def test_existing_output_is_rejected_before_models_load(tmp_path):
+    controller = make_controller()
     schedule = make_schedule([make_experiment("exp.00")])
-    existing = tmp_path / f"exp.00{suffix}"
-    if suffix == ".zarr":
-        existing.mkdir()
-    else:
-        existing.write_bytes(b"")
+    (tmp_path / "exp.00.zarr").mkdir()
 
-    with pytest.raises(FileExistsError, match=rf"exp\.00\{suffix}"):
+    with pytest.raises(FileExistsError, match=r"exp\.00\.zarr"):
         controller.initialize(schedule, (8, 8), IDENTITY, tmp_path)
 
     assert controller.pattern.models == {}
@@ -65,6 +56,15 @@ def test_settle_time_reaches_microscope():
         "unused.cfg", dry=True, dry_image_source=FakeImageSource(), settle_time_s=0.25
     )
     assert controller.microscope.settle_time_s == 0.25
+
+
+def test_slm_await_reaches_microscope():
+    from pyclm.schema import PyclmConfig
+
+    fields = PyclmConfig.model_fields
+    assert fields["slm_await_seconds"].default == 5.0
+    controller = make_controller(slm_await_s=0.25)
+    assert controller.microscope.slm_await_s == 0.25
 
 
 def test_shared_config_groups_are_applied_before_the_pixel_size_is_read(tmp_path):

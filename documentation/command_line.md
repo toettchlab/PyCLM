@@ -1,6 +1,6 @@
 # The `pyclm` command
 
-One command with nine subcommands covers a run from the first file to the
+One command with thirteen subcommands covers a run from the first file to the
 exported stacks:
 
 ```
@@ -11,16 +11,20 @@ pyclm preview <dir> <experiment> --image frame.tif
 pyclm run <dir> [--dry] [--gui] check it, then run it
 pyclm run <dir> --detached      check it, then run it in its own process
 pyclm watch <dir>               follow a run and flag what needs a person
+pyclm lag <dir> --order ...     stop experiments, in an approved order, while a run keeps falling behind
+pyclm timing <dir>              time a visit to each position (no light), for the timing budget
+pyclm pulse <dir>               light pulses through the DMD, to watch by eye
+pyclm pick <scout> --n W=N ...  propose fields from a scout: confluent, evenly dense, apart
 pyclm export <dir> [channels]   write ImageJ hyperstacks for finished outputs
 pyclm export <dir> --movies     write an MP4 preview movie per position
 pyclm pack <dir> <destination>  copy a finished run as a few zip files, checked
 pyclm stitch <dir>              one image of every position's newest frame, placed by stage
-pyclm gui <dir>                 open the live viewer
+pyclm gui <dir> [--detached]    open the live viewer (--snapshot PNG: save the view, no window)
 ```
 
 `pyclm <dir> [--dry] [--gui]`, the form from before these subcommands
 existed, still means `pyclm run`. `convert_hdf5s` remains as an
-alias of `pyclm export`; the separate `gui` command was removed in 1.2.0 (use `pyclm gui`). Custom methods need the Python entry points
+alias of `pyclm export` (which still reads HDF5 runs from PyCLM up to 1.2, though 1.3.0 no longer writes them); the separate `gui` command was removed in 1.2.0 (use `pyclm gui`). Custom methods need the Python entry points
 (`run_pyclm`, `check_directory`, `preview`), which take the same
 dictionaries; see [custom pattern methods](custom_pattern_methods.md).
 
@@ -202,7 +206,11 @@ uv run pyclm run my_experiment --detached
 ```
 
 checks the directory in the terminal, as above, then starts the run in a
-process of its own and returns at once. Closing the terminal, ending its
+process of its own. It returns once the run has written its first
+`status.json` (it is past loading the hardware), or after `--wait-s`
+seconds (default 60; 0 returns at once). If the run stops during start-up,
+for example because a device does not answer, it prints the end of
+`detached.log` and exits with status 1. Closing the terminal, ending its
 process tree, or restarting a coding agent that typed the command does not
 stop the run. Use it for any run you will not sit next to, and always when an
 agent starts the run for you.
@@ -215,8 +223,9 @@ directory:
 | `detached.json` | process id, the exact command, start time, where the output goes |
 | `detached.log` | the run's console output: warnings, errors, a traceback if it crashes |
 
-`log.log` is written as in any run. `--detached` cannot be combined with
-`--gui`; open the viewer on the running directory with `pyclm gui <dir>`. To
+`log.log` is written as in any run. With `--gui` the live viewer opens in
+a process of its own too (output in `viewer.log`), so closing the terminal
+closes neither the run nor the window. To
 stop a detached run, send it a `stop_run` command (below); this ends it
 cleanly and keeps everything acquired.
 
@@ -273,6 +282,67 @@ message, a sound). `--then COMMAND` waits until the run says it is done and
 its files have stopped changing for 30 s, runs the command, and exits with
 its exit code; use it to start the next run or an export overnight.
 
+## `pyclm lag`
+
+```bash
+uv run pyclm lag my_experiment --order bar.05 bar.12 bar.03          # report only
+uv run pyclm lag my_experiment --order bar.05 bar.12 bar.03 --act    # write the stops
+```
+
+keeps a run that keeps falling behind on time by stopping experiments one at
+a time with the `stop_experiment` command. Unlike `pyclm watch`, it changes
+the run, so it is opt-in twice: without `--act` it only reports what it would
+do, and only experiments named in `--order` can be stopped, first named
+first. It acts when the lag (the largest `lateness_s` in `status.json` among
+experiments still running) is over `--threshold-s` (120 s) and grew over each
+of the last `--rounds` (3) rounds of one interval; after a stop it waits for
+the run to apply it, then `--cooldown` (2) rounds. A large but steady lag is
+left alone. Decisions go to `watch/lag.jsonl`. Which experiments may be
+stopped, and which never (unlit controls, say), is decided with the design.
+
+## `pyclm timing` and `pyclm pulse`
+
+```bash
+uv run pyclm timing my_experiment               # 2 rounds over every position
+uv run pyclm pulse my_experiment --experiment bar --position spare.00
+```
+
+`pyclm timing` visits the directory's positions in run order with the
+configured `position_mover`, with no light and no images, and writes
+`timing/visits.csv` and `timing/visits.json` (median and 90th percentile
+visit, and the busiest timepoint's estimated share of the interval). `pyclm
+check` adds the measured median visit to its timing budget whenever
+`timing/visits.json` is in the directory. Without it, the budget counts only
+exposures and settle times.
+
+`pyclm pulse` goes to one position, applies the experiment's stimulation
+presets, and opens the shutter for `--ms` (500) with the DMD showing first the
+whole field, then bars, `--count` (5) times each, `--gap-s` (3) apart, waiting
+`--settle-s` (1) after each new DMD image. Nothing is imaged; the DMD is
+blanked at the end. It is the check for rigs whose camera cannot see the
+stimulation light: a person watches at the eyepiece. Use a position no
+experiment needs. Both commands take the microscope lock; `--dry` runs them
+on the virtual microscope.
+
+## `pyclm pick`
+
+```bash
+uv run pyclm pick my_scout --n B7=6 B8=6 C7=6 --channel 545
+```
+
+proposes fields from a scout: an imaging-only run over a grid of tiles
+named `<well>.<anything>`. For every tile it takes the newest frame of one
+channel, with no segmentation, and scores its confluence (the fraction
+covered by tissue after a 5 µm blur, above the well's camera floor plus
+0.3 of the way to its median tile), its density relative to the well's
+median tile, and its unevenness over a 4 × 4 grid of blocks. Tiles under
+`--min-confluence` (0.9) are left out; the rest are picked best first
+(typical and even density), at least `--min-gap-um` (300) apart edge to
+edge. A well with too few tiles is reported short, never filled by relaxing
+the rules. It writes `picks/picks.png` (the stitched scout, picks outlined
+and numbered, sparse tiles dimmed), `picks.csv`, `picks.json` and
+`tiles.csv`. The picks are proposals for a person to confirm.
+
 ## `pyclm export` and `pyclm gui`
 
 ```bash
@@ -281,7 +351,109 @@ uv run pyclm export my_experiment 545 stim # only these channels or groups
 uv run pyclm gui my_experiment
 ```
 
-See [Data format](data_format.md) for what the export contains.
+See [Data format](data_format.md) for what the export contains. Runs do not
+write the stacks unless `[output] export_imagej = true`; then they are
+written after the run has released the microscope.
+
+### The live viewer
+
+`pyclm gui <dir>` opens a napari window on a running or finished directory.
+It only reads files. Positions are a slider (and a list and minimap in the
+dock), time is in plan timepoints, the DMD pattern in force is a colored
+overlay (one layer per DMD for an experiment on several), and contrast
+follows the newest frame until you move a slider. Opened before the run has
+written anything, it waits and adds each output as it appears. It reads
+a frame from the OME-Zarr store only when it is shown, so memory stays flat
+however long the run; scrubbing through time reads from disk.
+
+| Option | What it does |
+| --- | --- |
+| `--detached` | open the window in its own process and return |
+| `--position P`, `--t T` | open on this position and plan timepoint; `P` is a label (`wave.01`), a name from `viewer.toml`, the number after a label's dot (`01`) when only one label has it, or else an index from 0 |
+| `--snapshot out.png` | save what the window would show and exit, without showing it |
+| `--whole-window` | with `--snapshot`: the whole window (dock, minimap), not only the image |
+| `--hooks file.py` | extra layers from this file instead of `<dir>/viewer.py` |
+| `--new-window` | open even if a viewer is already open on the directory |
+
+One viewer per directory: the open viewer writes `viewer.json`, and a
+second `pyclm gui` on the same directory says so instead of opening another
+window. A record left by a viewer that crashed is ignored.
+
+**Extra layers: `viewer.py`.** A `viewer.py` in the experiment directory adds
+layers computed from each frame, without changing PyCLM:
+
+```python
+import numpy as np
+from pyclm.gui.custom import layer
+
+@layer("bright nuclei", channel="545", kind="labels")
+def bright(ctx):
+    return ctx.frame > 2000
+
+@layer("638 / 545", channel="638", colormap="magma")
+def ratio(ctx):
+    return ctx.frame / np.maximum(ctx.other("545"), 1)
+
+def setup(viewer):          # optional: any change to the napari viewer
+    viewer.grid.enabled = True
+```
+
+Each function gets the frame of `channel` (`ctx.frame`, `ctx.t`,
+`ctx.position`, `ctx.other(channel)`, `ctx.labels(name)`, `ctx.pattern()`)
+and returns a 2D array the size of the frame, or `None`. `kind` is `image`
+or `labels`; other keywords go to napari. A function that raises is named
+in the status bar and skipped; the viewer keeps running.
+
+**Position names and a plate map: `viewer.toml`.** Position labels are
+often numbers. A `viewer.toml` in the experiment directory names them and
+draws the wells on the minimap:
+
+```toml
+[positions]            # position label = name
+"wave.00" = "D2 wave 60"
+"dark.00" = "E2 unlit"
+
+[[wells]]              # stage µm, as in the position list
+name = "D2"
+x_um = 41096
+y_um = -4490
+diameter_um = 5933
+note = "MEKi"          # optional, shown under the name
+shape = "circle"       # optional: "circle" (default) or "square"
+
+[view]                 # optional
+flip_x = true          # mirror left-right: on a stage whose x falls as the
+                       # column number rises, column 1 is drawn on the left
+flip_y = false         # mirror up-down (default: stage y grows downward)
+position_labels = false  # field names on the minimap; default: only without wells
+
+[[notes]]              # what an agent wants the person to see
+text = "focus lost, refocused"
+position = "wave.01"   # optional: one position (default: every position)
+t = 40                 # optional: plan timepoint (default: every timepoint)
+until_t = 44           # optional: last timepoint of a range
+```
+
+The name appears next to the label in the positions list and at the top
+left of the image. On the minimap, wells carry their names; field names show
+on hover (and as text when no wells are given, or with `position_labels`). The viewer reads the file again
+when it changes; a key it cannot read is named in the status bar.
+`--snapshot out.png --whole-window` saves the window with its dock, to
+check the minimap without showing a window.
+
+A note is an amber tick on the timeline at its `t` (hover for the text), an
+amber dot on its position on the minimap, and a line on the image while
+its position and timepoint are on screen.
+
+**On the image.** The top left shows the position and its name, the plan
+timepoint, the time since the start of the run and the clock time the
+frame was taken, any notes, and `SATURATED` with the pixel count when a
+frame on screen is clipped. A frame counts as clipped when a pixel sits at
+a camera's full scale (4095, 65535 and so on) or when many pixels share
+the frame's maximum well above the rest of it, which catches a ceiling
+below full scale such as an EM-gain camera's. The status bar lists the
+positions whose newest frame is clipped. A scale bar in µm sits at the
+bottom right once the store reports the pixel size.
 
 ### Preview movies: `--movies`
 
@@ -315,7 +487,7 @@ the positions list in the dock on the right, a click on the minimap, or the
 microscope is acquiring. Contrast is normalized as frames arrive until you
 move a slider, then it stays where you put it (**Auto-contrast** turns that
 back on; **Normalize now** resets every channel once). The dock also shows
-the status line and the minimap, refreshed from `status.json` every second.
+the status line and the minimap, refreshed from `status.json` every 15 s.
 Experiments with the same group name at different cadences get separate
 layers (`imaging@5/545`).
 

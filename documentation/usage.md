@@ -46,14 +46,15 @@ you can send to a running experiment, are in [The pyclm command](command_line.md
 ## 3. Analyze the data
 
 Each experiment (position) is written to its own output as the run proceeds,
-an OME-Zarr store by default or an HDF5 file with `[output] format = "hdf5"`
-in `pyclm_config.toml`. Next to the images it holds the acquisition plan,
+an OME-Zarr store (PyCLM up to 1.2 could also write HDF5; those runs are
+still read by `pyclm.io` and `pyclm export`). Next to the images it holds the acquisition plan,
 per-frame timing and position, the segmentations and tracks, and the DMD
 pattern in force at every stimulation.
 
-- When the run finishes, ImageJ hyperstacks are exported next to the data
-  (raw channels, segmentation labels, and the pattern warped into camera
-  space). Export again at any time with `pyclm export <dir>`.
+- `pyclm export <dir>` writes ImageJ hyperstacks next to the data (raw
+  channels, segmentation labels, and the pattern warped into camera space)
+  for any finished run; with `[output] export_imagej = true` a run writes
+  them itself when it ends.
 - `pyclm export <dir> --movies` writes a preview movie per position, with
   the light pattern overlaid; `pyclm stitch <dir>` draws every position's
   newest frame where the stage was, in one image.

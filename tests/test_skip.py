@@ -30,7 +30,7 @@ from pyclm.core.messages import EventDoneMessage
 from pyclm.core.microscope import MicroscopeProcess, pattern_is_blank
 from pyclm.core.patterns import AcquiredImageRequest, PatternMethod
 from pyclm.core.queues import AllQueues
-from pyclm.core.storage import HDF5WriterV1, OMEZarrWriter
+from pyclm.core.storage import OMEZarrWriter
 from pyclm.core.storage.events import EventLog
 from pyclm.core.virtual_microscope.simulated_core import SimulatedMicroscopeCore
 
@@ -236,36 +236,6 @@ def test_zarr_writer_counts_a_skipped_frame_as_done(tmp_path):
     assert rows[-1]["pattern_index"] is None
 
 
-def test_hdf5_writer_counts_a_skipped_frame_as_done(tmp_path):
-    import h5py
-
-    exp = make_experiment("exp.00", every_t=2, stim_every_t=1)
-    exp.stimulation.save = True
-    plan = make_plan(make_schedule([exp], steps=4))
-    writer = HDF5WriterV1()
-    writer.open(plan, core_with(), tmp_path, AFFINE, SLM)
-    writer.write_frame(
-        acquire(
-            plan,
-            "exp.00",
-            0,
-            "DMD",
-            np.zeros((16, 16), np.uint16),
-            np.zeros(SLM, np.uint8),
-            "p0",
-        )
-    )
-    writer.write_frame(acquire(plan, "exp.00", 0, "545", np.ones((16, 16), np.uint16)))
-    skipped = acquire(plan, "exp.00", 1, "DMD", None, np.zeros(SLM, np.uint8), "p0")
-    writer.write_skipped(SkippedAcquisition(skipped.event))
-    writer.close()
-
-    with h5py.File(tmp_path / "exp.00.hdf5", "r") as f:
-        assert int(f["current_t_index"][()]) == 1
-        assert bool(f["00001/stim_aq/data"].attrs["skipped"]) is True
-        assert f["00001/stim_aq/data"].shape == (0, 0)
-
-
 # ------------------------------------------------------------------ end to end
 class Blank(PatternMethod):
     """Never lights anything."""
@@ -277,10 +247,6 @@ class Blank(PatternMethod):
 
 
 def test_dry_run_skips_blank_stimulation_only_timepoints(yml_experiment_dir):
-    config = yml_experiment_dir / "pyclm_config.toml"
-    config.write_text(
-        config.read_text().replace('format = "hdf5"', 'format = "ome-zarr"')
-    )
     for name in ("bar10", "bar025"):
         toml = yml_experiment_dir / f"{name}.toml"
         text = toml.read_text()

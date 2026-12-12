@@ -37,6 +37,7 @@ from pathlib import Path
 
 RECORD_NAME = "detached.json"
 LOG_NAME = "detached.log"
+VIEWER_LOG_NAME = "viewer.log"
 
 # Windows process creation flags (subprocess exposes them on Windows only)
 DETACHED_PROCESS = 0x00000008
@@ -89,6 +90,35 @@ def _popen_kwargs_windows(breakaway: bool) -> dict:
     return {"creationflags": flags, "close_fds": True}
 
 
+def _spawn(
+    cmd: list[str], directory: Path, log_path: Path, popen, platform: str
+) -> tuple[subprocess.Popen, bool | None]:
+    """Start ``cmd`` outside the caller's console and process tree, output to ``log_path``."""
+    env = dict(os.environ)
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    env["PYCLM_DETACHED"] = "1"
+    with open(log_path, "ab") as log:
+        common = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": log,
+            "stderr": subprocess.STDOUT,
+            "cwd": str(directory),
+            "env": env,
+        }
+        broke_away: bool | None = None
+        if platform == "win32":
+            try:
+                proc = popen(cmd, **common, **_popen_kwargs_windows(True))
+                broke_away = True
+            except OSError:
+                # the caller's job object forbids breakaway: start inside it
+                proc = popen(cmd, **common, **_popen_kwargs_windows(False))
+                broke_away = False
+        else:
+            proc = popen(cmd, **common, start_new_session=True, close_fds=True)
+    return proc, broke_away
+
+
 def launch(
     directory: Path,
     config: str | None = None,
@@ -112,29 +142,7 @@ def launch(
     log_path = directory / LOG_NAME
     record_path = directory / RECORD_NAME
 
-    env = dict(os.environ)
-    env.setdefault("PYTHONUNBUFFERED", "1")
-    env["PYCLM_DETACHED"] = "1"
-
-    with open(log_path, "ab") as log:
-        common = {
-            "stdin": subprocess.DEVNULL,
-            "stdout": log,
-            "stderr": subprocess.STDOUT,
-            "cwd": str(directory),
-            "env": env,
-        }
-        broke_away: bool | None = None
-        if platform == "win32":
-            try:
-                proc = popen(cmd, **common, **_popen_kwargs_windows(True))
-                broke_away = True
-            except OSError:
-                # the caller's job object forbids breakaway: start inside it
-                proc = popen(cmd, **common, **_popen_kwargs_windows(False))
-                broke_away = False
-        else:
-            proc = popen(cmd, **common, start_new_session=True, close_fds=True)
+    proc, broke_away = _spawn(cmd, directory, log_path, popen, platform)
 
     record = {
         "pid": proc.pid,
@@ -148,6 +156,31 @@ def launch(
     tmp.write_text(json.dumps(record, indent=1))
     tmp.replace(record_path)
     return DetachedRun(proc.pid, cmd, log_path, record_path, broke_away)
+
+
+def viewer_command(directory: Path, extra: list[str] = ()) -> list[str]:
+    """The command of a detached viewer: ``pyclm gui`` on the directory."""
+    return [sys.executable, "-m", "pyclm", "gui", str(directory), *extra]
+
+
+def launch_viewer(
+    directory: Path,
+    extra: list[str] = (),
+    *,
+    popen=subprocess.Popen,
+    platform: str | None = None,
+) -> int:
+    """
+    Open the live viewer on ``directory`` in a process of its own, so closing
+    the terminal or agent that asked for it does not close the window. The
+    viewer writes ``viewer.json`` itself (one viewer per directory) and its
+    console output goes to ``<dir>/viewer.log``. Returns the process id.
+    """
+    directory = Path(directory).resolve()
+    platform = sys.platform if platform is None else platform
+    cmd = viewer_command(directory, list(extra))
+    proc, _ = _spawn(cmd, directory, directory / VIEWER_LOG_NAME, popen, platform)
+    return proc.pid
 
 
 def read_record(directory: Path) -> dict | None:
@@ -192,3 +225,90 @@ def process_alive(pid: int, platform: str | None = None) -> bool | None:
     except OSError:
         return None
     return True
+
+
+@dataclass
+class StartCheck:
+    """What :func:`wait_for_start` saw: ``state`` is ``"running"``,
+    ``"finished"``, ``"exited"`` (the run stopped without finishing) or
+    ``"starting"`` (still loading when the wait ran out)."""
+
+    state: str
+    waited_s: float
+    log_tail: str = ""
+
+    def text(self) -> str:
+        if self.state == "running":
+            return f"the run is going (first status after {self.waited_s:.0f} s)"
+        if self.state == "finished":
+            return f"the run already finished ({self.waited_s:.0f} s)"
+        if self.state == "starting":
+            return (
+                f"still starting after {self.waited_s:.0f} s (loading the hardware); "
+                "pyclm watch will report if it fails"
+            )
+        lines = [
+            f"the run STOPPED during start-up ({self.waited_s:.0f} s); "
+            "the end of detached.log:"
+        ]
+        lines += ["  " + line for line in self.log_tail.splitlines()]
+        return "\n".join(lines)
+
+
+def _status(directory: Path, since: float) -> dict | None:
+    """status.json written since ``since`` (a time.time()), else None."""
+    path = Path(directory) / "status.json"
+    try:
+        if path.stat().st_mtime < since:
+            return None
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _tail(path: Path, lines: int = 15) -> str:
+    try:
+        text = Path(path).read_text(errors="replace")
+    except OSError:
+        return ""
+    return "\n".join(text.rstrip().splitlines()[-lines:])
+
+
+def wait_for_start(
+    started: DetachedRun,
+    timeout_s: float = 60.0,
+    poll_s: float = 0.5,
+    *,
+    alive=process_alive,
+    clock=None,
+    sleep=None,
+) -> StartCheck:
+    """
+    Wait until the detached run writes its first status (it is past loading
+    the hardware), finishes, or its process ends without either. A crash at
+    start-up, such as a device that does not answer, is then reported to
+    whoever started the run instead of being found later.
+    """
+    import time
+
+    clock = clock or time.time
+    sleep = sleep or time.sleep
+    directory = started.record.parent
+    t0 = clock()
+    # status.json from an earlier run in this directory does not count
+    since = t0 - 1.0
+    while True:
+        waited = clock() - t0
+        status = _status(directory, since)
+        if status is not None:
+            state = "finished" if status.get("done") else "running"
+            return StartCheck(state, waited)
+        if alive(started.pid) is False:
+            # one more look: the run may have finished between the two checks
+            status = _status(directory, since)
+            if status is not None and status.get("done"):
+                return StartCheck("finished", waited)
+            return StartCheck("exited", waited, _tail(started.log))
+        if waited >= timeout_s:
+            return StartCheck("starting", waited)
+        sleep(poll_s)

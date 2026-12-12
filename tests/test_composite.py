@@ -214,10 +214,6 @@ def test_dry_run_split_of_bar_and_full_on(yml_experiment_dir):
     import pyclm.io as pio
     from pyclm import run_pyclm
 
-    config = yml_experiment_dir / "pyclm_config.toml"
-    config.write_text(
-        config.read_text().replace('format = "hdf5"', 'format = "ome-zarr"')
-    )
     toml = yml_experiment_dir / "bar10.toml"
     text = toml.read_text()
     toml.write_text(

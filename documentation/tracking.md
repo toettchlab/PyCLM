@@ -173,9 +173,6 @@ experiment directory, one row per object and timepoint with the centroid in
 pixels and micrometers. The ImageJ export adds the tracked labels as a
 magenta channel after the segmentation. See [Data format](data_format.md).
 
-The HDF5 format does not store tracks (it warns once and drops them);
-segmentation and frames are unaffected.
-
 ```python
 import pyclm.io
 

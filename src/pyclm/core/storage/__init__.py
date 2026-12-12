@@ -1,4 +1,8 @@
-"""Frame writers: the HDF5 v1 layout and the OME-Zarr layout (format 2)."""
+"""Frame writers: the OME-Zarr layout (format 2).
+
+PyCLM 1.3.0 removed the HDF5 (format 1) writer; ``pyclm.io`` still reads
+format-1 files.
+"""
 
 from .base import (
     PATTERN_POLICIES,
@@ -8,15 +12,17 @@ from .base import (
     cadence_groups,
     image_shape,
 )
-from .hdf5_v1 import HDF5WriterV1
 from .ome_zarr import OMEZarrWriter
 
 
 def make_writer(
-    storage_format: str = "hdf5", pattern_policy: str = "on_change"
+    storage_format: str = "ome-zarr", pattern_policy: str = "on_change"
 ) -> FrameWriter:
     if storage_format == "hdf5":
-        return HDF5WriterV1()
+        raise ValueError(
+            "PyCLM 1.3.0 no longer writes HDF5; use the ome-zarr format "
+            "(pyclm.io still reads HDF5 runs)"
+        )
     if storage_format == "ome-zarr":
         return OMEZarrWriter(pattern_policy=pattern_policy)
     raise ValueError(
@@ -29,7 +35,6 @@ __all__ = [
     "STORAGE_FORMATS",
     "CadenceGroup",
     "FrameWriter",
-    "HDF5WriterV1",
     "OMEZarrWriter",
     "cadence_groups",
     "image_shape",

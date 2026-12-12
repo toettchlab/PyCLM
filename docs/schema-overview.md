@@ -70,8 +70,8 @@ Two shapes need a word:
    'exposure'?); allowed: binning, config_groups, device_properties,
    every_t, exposure, save`.
 2. **Types and ranges**, declared next to each key: `exposure` is a number
-   greater than 0, `every_t` an integer of at least 1, `format` one of
-   `"ome-zarr"` or `"hdf5"`, `affine_transform` a 2 × 3 matrix. A violation
+   greater than 0, `every_t` an integer of at least 1, `format` `"ome-zarr"`
+   (`"hdf5"` until 1.3.0), `affine_transform` a 2 × 3 matrix. A violation
    reads `[imaging] exposure: must be greater than 0 (got -5)`.
 3. **Table rules**, written as small functions on the model: a device
    property key must be `"Device-Property"`; `binning` is refused inside a

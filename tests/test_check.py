@@ -50,6 +50,12 @@ def messages(report, level=None):
 
 # ------------------------------------------------------------------ happy
 def test_a_correct_directory_has_no_errors(good_dir):
+    config = good_dir / "pyclm_config.toml"
+    config.write_text(
+        config.read_text().replace(
+            "settle_time_seconds = 0.0", "settle_time_seconds = 1.0"
+        )
+    )
     report = check_directory(good_dir)
     assert report.ok, report.text()
     text = report.text()

@@ -246,6 +246,8 @@ def test_acquisition_table_in_pyclm_config():
         "stimulation_timing": "camera",
         "reapply_camera_settings": False,
         "z_settle_seconds": 0.0,
+        "hold_shutters": [],
+        "hold_close_for_imaging": True,
     }
     cfg = validate_model(
         PyclmConfig,
@@ -287,7 +289,7 @@ def test_dry_run_with_every_option_on(yml_experiment_dir, caplog):
     d = yml_experiment_dir
     config = d / "pyclm_config.toml"
     config.write_text(
-        config.read_text().replace('format = "hdf5"', 'format = "ome-zarr"')
+        config.read_text()
         + '\n[acquisition]\nsettle = "after_move"\ncamera_capture = "sequence"\n'
         'stimulation_timing = "shutter"\n'
     )

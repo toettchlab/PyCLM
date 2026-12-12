@@ -122,8 +122,17 @@ def newest_fields(
     return fields, missing
 
 
-def overview(fields: list[Field], max_px: int = 3000, title: str = "") -> np.ndarray:
-    """A BGR uint8 canvas with every field drawn at its stage position."""
+def overview(
+    fields: list[Field],
+    max_px: int = 3000,
+    title: str = "",
+    highlight: dict[str, str] | None = None,
+) -> np.ndarray:
+    """
+    A BGR uint8 canvas with every field drawn at its stage position.
+    ``highlight`` maps field names to a label: those fields get a thick green
+    outline and the label (``pyclm pick`` marks its picks this way).
+    """
     import cv2
 
     if not fields:
@@ -172,6 +181,18 @@ def overview(fields: list[Field], max_px: int = 3000, title: str = "") -> np.nda
             1,
             cv2.LINE_AA,
         )
+        if highlight and f.name in highlight:
+            cv2.rectangle(canvas, (c0, r0), (c1 - 1, r1 - 1), (0, 220, 0), 3)
+            cv2.putText(
+                canvas,
+                highlight[f.name],
+                (c0 + 6, r1 - 10),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.8,
+                (0, 220, 0),
+                2,
+                cv2.LINE_AA,
+            )
     if title:
         cv2.putText(
             canvas,

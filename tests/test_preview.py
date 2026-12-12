@@ -303,3 +303,57 @@ def test_preview_segments_two_channels_from_one_tif_each(exp_dir, tif, tmp_path)
             segmentation_methods={"both_channels": BothChannels},
             pattern_methods={"follow": FollowSeg},
         )
+
+
+def test_overlay_shows_only_what_the_dmd_reaches(exp_dir, tif):
+    """The method draws over the whole frame, but a DMD that covers half the
+    field can light only that half; the overlays and the summary say so
+    (Hughes lab report, 2026-12-08)."""
+    from skimage.io import imread
+
+    cfg = exp_dir / "pyclm_config.toml"
+    text = cfg.read_text()
+    text = text.replace(
+        "affine_transform = [[-0.289,-0.001,938.103], [0.003,-0.58,1500.888]]",
+        "affine_transform = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]",
+    )
+    text = text.replace("slm_shape_h =  1140", "slm_shape_h =  60").replace(
+        "slm_shape_w =  912", "slm_shape_w =  160"
+    )
+    cfg.write_text(text)
+    bar = exp_dir / "bar10.toml"
+    bar.write_text(bar.read_text().replace('method = "bar"', 'method = "full_on"', 1))
+
+    result = preview(exp_dir, "bar10", image=tif, t=0, pixel_size_um=0.5)
+    info = json.loads(result.paths["summary"].read_text())
+    assert info["lit_fraction"] == pytest.approx(1.0)
+    assert info["dmd_reach_fraction"] == pytest.approx(0.5)
+    assert info["reachable_lit_fraction"] == pytest.approx(0.5)
+    assert "the DMD reaches 50 %" in result.text()
+
+    overlay = imread(result.paths["overlay"]).astype(int)
+    # cyan (green and blue above red) only in the reachable top half
+    cyan = (overlay[..., 2] - overlay[..., 0]) > 50
+    assert cyan[:59].mean() > 0.9
+    assert cyan[61:].mean() == 0
+
+
+def test_pattern_overlay_masks_the_stored_camera_pattern():
+    from pyclm.io.export import dmd_reach, pattern_overlay
+
+    class Group:
+        binning = 1
+
+    class Exp:
+        affine_transform = np.array([[1.0, 0, 0], [0, 1.0, 0]], dtype=np.float32)
+        slm_shape = (10, 20)
+        camera_roi = None
+        grid = None
+
+        def camera_pattern_at(self, t):
+            return np.full((20, 20), 255, np.uint8)
+
+    out = pattern_overlay(Exp(), Group(), (20, 20), 0)
+    assert out[:10].min() == 255
+    assert out[10:].max() == 0
+    assert dmd_reach(Exp.affine_transform, (10, 20), (20, 20)).sum() == 200

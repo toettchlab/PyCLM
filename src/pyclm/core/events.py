@@ -2,8 +2,6 @@ import datetime
 import json
 from uuid import UUID, uuid4
 
-from h5py import Dataset
-
 from .experiments import (
     ConfigGroup,
     DeviceProperty,
@@ -174,9 +172,7 @@ class AcquisitionEvent:
 
     def as_attrs(self) -> dict:
         """
-        Flat, HDF5-attribute-compatible description of this event.
-
-        Used both to annotate datasets (``write_attrs``) and for ``repr``.
+        Flat description of this event, used for ``repr``.
         """
         attrs = {}
 
@@ -216,10 +212,6 @@ class AcquisitionEvent:
         attrs["pixel_width_um"] = str(self.pixel_width_um)
 
         return attrs
-
-    def write_attrs(self, dset: Dataset):
-        for key, value in self.as_attrs().items():
-            dset.attrs[key] = value
 
     def __repr__(self):
         return repr(self.as_attrs())

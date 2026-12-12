@@ -27,7 +27,7 @@ from ..plan import AcquisitionPlan
 
 logger = logging.getLogger(__name__)
 
-STORAGE_FORMATS = ("hdf5", "ome-zarr")
+STORAGE_FORMATS = ("ome-zarr",)
 PATTERN_POLICIES = ("on_change", "imaging", "none")
 
 

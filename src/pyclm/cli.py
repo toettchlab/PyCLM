@@ -3,15 +3,19 @@ The ``pyclm`` command.
 
 ::
 
-    pyclm run <dir> [--config FILE] [--dry] [--gui | --detached] [--no-check | --force]
+    pyclm run <dir> [--config FILE] [--dry] [--gui] [--detached [--wait-s S]] [--no-check | --force]
     pyclm watch <dir> [--every-s S] [--once] [--images] [--on-flag CMD] [--then CMD]
+    pyclm lag <dir> --order EXP [EXP ...] [--act] [--threshold-s S] [--rounds N]
+    pyclm timing <dir> [--rounds N] [--config FILE] [--dry]
+    pyclm pulse <dir> [--experiment NAME] [--position NAME] [--count N] [--ms MS] [--dry]
+    pyclm pick <scout dir> --n WELL=N [WELL=N ...] [--channel C] [--min-gap-um UM]
     pyclm check <dir> [--config FILE] [--mm-config FILE] [--dry] [--fix]
     pyclm preview <dir> <experiment> (--image FILE | --snap) [--config FILE] [--out DIR] [--t N | --t A:B[:STEP]]
     pyclm export <dir> [channels ...] [--config FILE] [--movies [--fps N] [--scale X] [--split]]
     pyclm pack <dir> <destination> [--no-zip] [--checksums] [--force]
     pyclm pack --verify <copy> | --unpack <copy> <destination>
     pyclm stitch <dir> [--channel C] [--orientation O] [--every-s S]
-    pyclm gui <dir>
+    pyclm gui <dir> [--detached] [--snapshot PNG] [--position P] [--t T] [--hooks FILE]
     pyclm new <dir> [--template open-loop|closed-loop] [--name NAME] [--demo]
 
 ``pyclm <dir> [--dry] [--gui]`` (the form before Stage 5) still means ``run``.
@@ -33,6 +37,10 @@ COMMANDS = (
     "gui",
     "new",
     "watch",
+    "lag",
+    "timing",
+    "pulse",
+    "pick",
     "pack",
     "stitch",
 )
@@ -51,12 +59,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("directory", help="directory containing the experiment files")
     p.add_argument("--config", default=None, help="path to pyclm_config.toml")
     p.add_argument("--dry", action="store_true", help="run on the virtual microscope")
-    p.add_argument("--gui", action="store_true", help="open the live viewer")
+    p.add_argument(
+        "--gui",
+        action="store_true",
+        help="open the live viewer (with --detached, in its own process as well)",
+    )
     p.add_argument(
         "--detached",
         action="store_true",
         help="check, then start the run in its own process and return; closing "
         "this terminal or agent does not stop it (output in <dir>/detached.log)",
+    )
+    p.add_argument(
+        "--wait-s",
+        type=float,
+        default=60.0,
+        help="with --detached: wait up to this long for the run to get past "
+        "loading the hardware, and report a crash at start-up (0: return at once)",
     )
     g = p.add_mutually_exclusive_group()
     g.add_argument("--no-check", action="store_true", help="skip the check")
@@ -215,6 +234,110 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_watch)
 
     p = sub.add_parser(
+        "lag",
+        help="stop experiments, in an approved order, while a run keeps falling behind",
+    )
+    p.add_argument("directory")
+    p.add_argument(
+        "--order",
+        nargs="+",
+        required=True,
+        help="experiments that may be stopped, first named first; no others are",
+    )
+    p.add_argument(
+        "--act",
+        action="store_true",
+        help="write the stop commands; without it, only report what it would do",
+    )
+    p.add_argument(
+        "--threshold-s",
+        type=float,
+        default=120.0,
+        help="act only above this lag (default 120 s)",
+    )
+    p.add_argument(
+        "--rounds",
+        type=int,
+        default=3,
+        help="and only if the lag grew over this many rounds (default 3)",
+    )
+    p.add_argument(
+        "--round-s",
+        type=float,
+        default=None,
+        help="length of a round (default: the schedule's interval)",
+    )
+    p.add_argument("--poll-s", type=float, default=30.0, help="status reads (30 s)")
+    p.add_argument(
+        "--cooldown",
+        type=int,
+        default=2,
+        help="rounds to wait after a stop before another (default 2)",
+    )
+    p.set_defaults(func=cmd_lag)
+
+    p = sub.add_parser(
+        "timing",
+        help="time a visit to each position with the configured mover (no light)",
+    )
+    p.add_argument("directory")
+    p.add_argument("--rounds", type=int, default=2, help="visits per position (2)")
+    p.add_argument("--config", default=None, help="pyclm_config.toml")
+    p.add_argument("--dry", action="store_true", help="on the virtual microscope")
+    p.set_defaults(func=cmd_timing)
+
+    p = sub.add_parser(
+        "pulse",
+        help="light pulses through the DMD at one position, to watch by eye",
+    )
+    p.add_argument("directory")
+    p.add_argument("--experiment", default=None, help="whose stimulation presets")
+    p.add_argument("--position", default=None, help="where (default: the experiment's)")
+    p.add_argument("--count", type=int, default=5, help="pulses of each image (5)")
+    p.add_argument("--ms", type=float, default=500.0, help="pulse length (500 ms)")
+    p.add_argument("--gap-s", type=float, default=3.0, help="between pulses (3 s)")
+    p.add_argument(
+        "--settle-s",
+        type=float,
+        default=1.0,
+        help="wait after a new DMD image before the first pulse (1 s)",
+    )
+    p.add_argument("--config", default=None, help="pyclm_config.toml")
+    p.add_argument("--dry", action="store_true", help="on the virtual microscope")
+    p.set_defaults(func=cmd_pulse)
+
+    p = sub.add_parser(
+        "pick",
+        help="propose fields from a scout: confluent, evenly dense, apart",
+    )
+    p.add_argument("directory", help="the scout run's directory")
+    p.add_argument(
+        "--n",
+        nargs="+",
+        required=True,
+        metavar="WELL=N",
+        help="fields wanted per well (positions are named <well>.<anything>)",
+    )
+    p.add_argument(
+        "--channel", default=None, help="the channel to blur (default: first)"
+    )
+    p.add_argument(
+        "--min-gap-um",
+        type=float,
+        default=300.0,
+        help="least edge-to-edge distance between picked fields (300 um)",
+    )
+    p.add_argument(
+        "--min-confluence",
+        type=float,
+        default=0.9,
+        help="least fraction of a field covered by tissue (0.9)",
+    )
+    p.add_argument("--orientation", default="identity", help="as for pyclm stitch")
+    p.add_argument("--out", default=None, help="folder (default: <dir>/picks)")
+    p.set_defaults(func=cmd_pick)
+
+    p = sub.add_parser(
         "pack", help="copy a finished run as a few zip files, with a checked manifest"
     )
     p.add_argument("directory", help="the run, or the copy with --verify / --unpack")
@@ -288,6 +411,33 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("gui", help="open the live viewer on an experiment directory")
     p.add_argument("directory")
+    p.add_argument(
+        "--detached",
+        action="store_true",
+        help="open it in its own process and return; closing this terminal or "
+        "agent does not close the window (output in <dir>/viewer.log)",
+    )
+    p.add_argument(
+        "--snapshot",
+        default=None,
+        metavar="PNG",
+        help="save what the viewer would show as an image and exit (no window)",
+    )
+    p.add_argument(
+        "--whole-window",
+        action="store_true",
+        help="with --snapshot: the whole window (dock, minimap), not only the image",
+    )
+    p.add_argument("--position", default=None, help="position name or index")
+    p.add_argument("--t", type=int, default=None, help="plan timepoint")
+    p.add_argument(
+        "--hooks", default=None, help="extra layers file (default: <dir>/viewer.py)"
+    )
+    p.add_argument(
+        "--new-window",
+        action="store_true",
+        help="open even if a viewer is already open on this directory",
+    )
     p.set_defaults(func=cmd_gui)
 
     p = sub.add_parser("new", help="create an experiment directory from a template")
@@ -343,12 +493,15 @@ def _run_detached(args) -> int:
     from .check import check_directory
     from .detach import launch
 
-    if args.gui:
-        print(
-            "error: --detached and --gui do not go together; open the viewer with pyclm gui"
-        )
-        return 1
     directory = Path(args.directory)
+    if args.gui:
+        from .gui import GuiUnavailable, require_gui
+
+        try:
+            require_gui()
+        except GuiUnavailable as e:
+            print(f"error: {e}")
+            return 1
     if not args.dry:
         from .lock import RunLocked, holder, lock_path
 
@@ -364,7 +517,30 @@ def _run_detached(args) -> int:
             return 1
     started = launch(directory, args.config, dry=args.dry)
     print(started.text())
+    wait_s = float(getattr(args, "wait_s", 0) or 0)
+    if wait_s > 0:
+        from .detach import wait_for_start
+
+        check = wait_for_start(started, wait_s)
+        print(check.text())
+        if check.state == "exited":
+            return 1
+    if args.gui:
+        _open_viewer_detached(directory)
     return 0
+
+
+def _open_viewer_detached(directory: Path, extra: list[str] = ()) -> None:
+    from .detach import VIEWER_LOG_NAME, launch_viewer
+    from .gui import instance
+
+    rec = None if "--new-window" in extra else instance.running(directory)
+    if rec:
+        print(f"the viewer is already open (pid {rec.get('pid')})")
+        return
+    pid = launch_viewer(directory, extra)
+    print(f"opened the viewer in its own process (pid {pid})")
+    print(f"  console output: {Path(directory).resolve() / VIEWER_LOG_NAME}")
 
 
 def cmd_watch(args) -> int:
@@ -381,6 +557,77 @@ def cmd_watch(args) -> int:
         out=Path(args.out) if args.out else None,
     )
     return watch(Path(args.directory), settings, once=args.once)
+
+
+def cmd_lag(args) -> int:
+    from .lag import LagSettings, run_lag
+
+    settings = LagSettings(
+        order=list(args.order),
+        act=args.act,
+        threshold_s=args.threshold_s,
+        rounds=args.rounds,
+        round_s=args.round_s,
+        poll_s=args.poll_s,
+        cooldown=args.cooldown,
+    )
+    return run_lag(Path(args.directory), settings)
+
+
+def cmd_timing(args) -> int:
+    from .lock import RunLocked
+    from .scope_tools import time_visits
+
+    try:
+        time_visits(Path(args.directory), args.config, args.rounds, args.dry)
+    except RunLocked as e:
+        print(f"error: {e}")
+        return 1
+    return 0
+
+
+def cmd_pulse(args) -> int:
+    from .lock import RunLocked
+    from .scope_tools import light_pulses
+
+    try:
+        light_pulses(
+            Path(args.directory),
+            experiment=args.experiment,
+            position=args.position,
+            config_path=args.config,
+            count=args.count,
+            ms=args.ms,
+            gap_s=args.gap_s,
+            settle_s=args.settle_s,
+            dry=args.dry,
+        )
+    except RunLocked as e:
+        print(f"error: {e}")
+        return 1
+    return 0
+
+
+def cmd_pick(args) -> int:
+    from .pick import pick
+
+    wanted = {}
+    for item in args.n:
+        well, _, n = item.partition("=")
+        if not n.isdigit():
+            print(f"error: --n takes WELL=N, not {item!r}")
+            return 2
+        wanted[well] = int(n)
+    result = pick(
+        Path(args.directory),
+        wanted,
+        channel=args.channel,
+        min_gap_um=args.min_gap_um,
+        min_confluence=args.min_confluence,
+        orientation=args.orientation,
+        out=Path(args.out) if args.out else None,
+    )
+    return 0 if not result["short"] else 1
 
 
 def cmd_check(args) -> int:
@@ -545,9 +792,22 @@ def cmd_gui(args) -> int:
     except GuiUnavailable as e:
         print(f"error: {e}")
         return 1
+    extra: list[str] = []
+    for flag in ("snapshot", "position", "t", "hooks"):
+        value = getattr(args, flag, None)
+        if value is not None:
+            extra += [f"--{flag}", str(value)]
+    if getattr(args, "new_window", False):
+        extra.append("--new-window")
+    if getattr(args, "whole_window", False):
+        extra.append("--whole-window")
+    if getattr(args, "detached", False) and not getattr(args, "snapshot", None):
+        _open_viewer_detached(Path(args.directory), extra)
+        return 0
+
     from .gui.gui_controller import main as gui_main
 
-    return gui_main([args.directory])
+    return gui_main([args.directory, *extra])
 
 
 def cmd_new(args) -> int:

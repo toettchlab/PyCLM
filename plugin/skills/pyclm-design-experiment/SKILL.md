@@ -137,7 +137,11 @@ Then edit:
   Micro-Manager config group and the presets in it to image.
   `[stimulation]` is the light-patterning exposure: its config groups
   route light through the DMD, its `exposure` is how long the pattern is
-  shown each time,
+  shown each time, and `order = "last"` takes each timepoint's images
+  before its light (the default `"first"` stimulates, then images; ask
+  which the researcher wants when a baseline image before the first light
+  matters). A device property whose device label contains a dash is
+  written `"Device::Property"`,
   `[pattern]` holds `method` plus its arguments, `[segmentation]` is only
   for closed loop (`channels = ["545", "638"]` gives the method one color
   image of several imaging channels; `auto_normalize = true` lets Cellpose
@@ -217,8 +221,7 @@ Tell the researcher:
 - what each file sets;
 - the commands to run at the scope (`pyclm check <dir>`, then
   `pyclm run <dir> --gui`);
-- where the data goes: one `<position label>.zarr` per position (or
-  `.hdf5` with `[output] format = "hdf5"`), plus `frames.parquet`,
+- where the data goes: one `<position label>.zarr` per position, plus `frames.parquet`,
   `events.parquet`, `status.json` and `log.log` in the directory;
 - how to read it: `pyclm.io.open("<label>.zarr")` in Python
   (`documentation/data_format.md`), napari or Fiji for the OME-Zarr

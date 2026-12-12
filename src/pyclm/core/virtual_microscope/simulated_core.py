@@ -47,6 +47,7 @@ class SimulatedMicroscopeCore(MicroscopeCoreInterface):
         self._shutter_device = "SimulatedShutter"
         self.shutter_open = False
         self.shutter_openings = 0
+        self.shutters: dict[str, bool] = {}  # other shutter devices, by label
 
         self._properties: dict[str, dict[str, Any]] = {camera_name: {"Binning": "1x1"}}
         self._config_groups: dict[str, str] = {}
@@ -197,7 +198,11 @@ class SimulatedMicroscopeCore(MicroscopeCoreInterface):
     def getShutterDevice(self) -> str:
         return self._shutter_device
 
-    def setShutterOpen(self, state: bool) -> None:
+    def setShutterOpen(self, state: bool, label: str | None = None) -> None:
+        if label and label != self._shutter_device:
+            # another shutter device (held illumination): remembered by label
+            self.shutters[str(label)] = bool(state)
+            return
         self.shutter_open = bool(state)
         if state:
             self.shutter_openings += 1
@@ -297,6 +302,12 @@ class SimulatedMicroscopeCore(MicroscopeCoreInterface):
 
     def setXYPosition(self, x: float, y: float) -> None:
         self._x, self._y = float(x), float(y)
+
+    def getAutoFocusOffset(self) -> float:
+        return float(self._autofocus_offset)
+
+    def getXYStageDevice(self) -> str:
+        return "XYStage"
 
     def setAutoFocusOffset(self, offset: float) -> None:
         self._autofocus_offset = float(offset)

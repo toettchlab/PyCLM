@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
 import numpy as np
-from helpers import FakeImageSource
+from helpers import FakeImageSource, short_pattern_wait
 
 from pyclm.core.datatypes import CameraPattern
 from pyclm.core.events import UpdatePatternEvent
@@ -204,6 +204,7 @@ def test_dry_run_lights_cells_between_images(tmp_path):
 
     target = tmp_path / "demo"
     assert cli.main(["new", str(target), "--demo"]) == 0
+    short_pattern_wait(target)
     with open(target / "demo_methods.py", "a", encoding="utf-8") as f:
         f.write(
             "\n\nfrom pyclm.core.patterns.fbc_cell_movement import MoveOutModel\n\n\n"

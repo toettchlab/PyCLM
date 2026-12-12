@@ -29,9 +29,9 @@ focus_device = "ZDrive"       # MicroManager focus (Z) device
 settle_time_seconds = 1.0     # wait after the hardware reports ready, before each snap
 
 [output]
-format = "ome-zarr"           # or "hdf5"
+format = "ome-zarr"           # the one format written; pyclm.io also reads old HDF5 runs
 pattern_policy = "on_change"  # DMD patterns stored: on_change | imaging | none
-export_imagej = true          # ImageJ hyperstacks when the run ends
+export_imagej = false         # true: ImageJ hyperstacks after the run (or `pyclm export` later)
 """
 
 OPEN_LOOP = """# {name}.toml: an open-loop experiment (a bar of light moving across the field)

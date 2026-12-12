@@ -18,7 +18,7 @@ from .core_interface import MicroscopeCoreInterface
 from .kinds import base_kind, seg_kind
 from .plan import AcquisitionPlan
 from .router import Subscription
-from .storage import FrameWriter, HDF5WriterV1
+from .storage import FrameWriter, OMEZarrWriter
 
 logger = logging.getLogger(__name__)
 
@@ -34,13 +34,8 @@ class WriterProcess(PipelineProcess):
     ):
         super().__init__(stop_event, name="writer")
         self.base_path = Path(base_path) if base_path is not None else Path.cwd()
-        self.writer: FrameWriter = writer if writer is not None else HDF5WriterV1()
+        self.writer: FrameWriter = writer if writer is not None else OMEZarrWriter()
         self.plan: AcquisitionPlan | None = None
-
-    @property
-    def open_files(self) -> dict:
-        """Open HDF5 handles when the HDF5 writer is in use (empty otherwise)."""
-        return getattr(self.writer, "open_files", {})
 
     @property
     def dropped_frames(self) -> int:

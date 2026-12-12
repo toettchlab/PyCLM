@@ -200,10 +200,6 @@ def test_dry_run_with_a_config_method(yml_experiment_dir):
     from pyclm import run_pyclm
 
     d = yml_experiment_dir
-    config = d / "pyclm_config.toml"
-    config.write_text(
-        config.read_text().replace('format = "hdf5"', 'format = "ome-zarr"')
-    )
     (d / "my_patterns.py").write_text(HALF_ON)
     _with_methods(d, "my_patterns.py")
     _use_method(d / "bar10.toml", '[pattern]\nmethod = "half_on"\nside = "right"\n')

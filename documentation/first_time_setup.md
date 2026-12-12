@@ -68,13 +68,21 @@ focus_device = "ZDrive"
 
 # Optional. How the stage moves to a position: "basic" (default; XY then Z),
 # "pfs" (Nikon Perfect Focus: move, apply the position's PFS offset, wait for
-# the lock), or "package.module:ClassName" for your own PositionMover.
+# the lock), "pfs_keep" (as "pfs", but while the lock holds at the same offset
+# only XY moves and the lock is waited for; faster), or
+# "package.module:ClassName" for your own PositionMover. `pyclm timing <dir>`
+# measures a visit with the configured mover.
 # `pyclm run` reads this; a mover passed to run_pyclm() in code takes precedence.
 position_mover = "pfs"
 
 # Optional. Seconds to wait after the hardware reports ready, before each snap.
 # Default 1.0. Lower it on a fast, stable stage; it is paid once per acquisition.
 settle_time_seconds = 1.0
+
+# Optional. Seconds the microscope waits at a stimulation for the experiment's
+# pattern. Default 5.0. When none arrives in time, the experiment's current
+# pattern stays on the DMD, or a blank one if the DMD shows another experiment's.
+slm_await_seconds = 5.0
 
 # Optional. Default false: a config group already at the preset a frame needs
 # is not set again (each setConfig waits for the hardware, 30-170 ms even when
@@ -96,6 +104,13 @@ camera_roi = [256, 128, 1536, 1792]
 # one vendor, for example).
 parallel_device_initialization = true
 
+# Optional. The working folder while MicroManager loads the devices. Some
+# vendor adapters (the Mightex Polygon) look for their SDK folder in the working
+# folder. By default PyCLM loads the devices from the MicroManager folder, as
+# the MicroManager GUI does, whatever folder the run was started in; "." keeps
+# the run's own working folder, a path (relative to this file) uses another.
+# device_working_dir = "C:/Program Files/Micro-Manager-2.0"
+
 # Optional. Your own pattern / segmentation / tracking methods: Python files
 # (relative to this file) or module names. Each method class they define is
 # available by its `name` in the experiment TOMLs, to `pyclm run`, `check`
@@ -112,16 +127,19 @@ camera_capture = "snap"        # or "sequence": a one-image sequence acquisition
                                # instead of snapImage (faster on some cameras)
 stimulation_timing = "camera"  # or "shutter": a stimulation whose frame is not saved
                                # ([stimulation] save = false) and that no method reads
-                               # is the shutter held open for the exposure, no camera
+                               # is the shutter held open for the exposure, no camera;
+                               # or "hold": see "Light held on between frames" below
 reapply_camera_settings = false  # true: set exposure and binning before every frame
+# hold_shutters = ["XCite_L", "XCite_R"]  # "hold" only: the shutters kept open
+# hold_close_for_imaging = true           # "hold" only: close them for imaging frames
 
 # Optional. How data is stored and exported.
 [output]
-format = "ome-zarr"          # "ome-zarr" (default) or "hdf5" (PyCLM's original layout)
+format = "ome-zarr"          # the only format written
 pattern_policy = "on_change" # ome-zarr only: store each distinct pattern once ("on_change"),
                              # only at timepoints with a saved imaging frame ("imaging"),
                              # or not at all ("none"); stored in camera and DMD coordinates
-export_imagej = true         # write ImageJ hyperstacks next to the data when the run finishes
+export_imagej = false        # true: write ImageJ hyperstacks next to the data after the run
 
 # Optional. More SLMs (DMDs) than MicroManager's default one: a table per device,
 # named by its MicroManager device label, with its own calibration. An experiment
@@ -140,7 +158,7 @@ image per acquisition cadence so channels imaged every N timepoints never show
 blank frames, segmentation as NGFF labels, DMD patterns stored once per
 distinct pattern, and a `frames.parquet`/`frames.csv` table of every frame and
 stimulation event. Whichever format is used, `pyclm.io.open(path)` reads it
-and `pyclm export` (or the automatic export) produces ImageJ stacks. See
+and `pyclm export` (or, with `export_imagej = true`, the run itself) produces ImageJ stacks. See
 [Data format and export](data_format.md) for the full description.
 
 With `stimulation_timing = "shutter"` the light is on for the exposure
@@ -153,6 +171,66 @@ compare responses) before switching an experiment series over, so its
 results stay comparable. The shutter is
 Micro-Manager's current shutter (`Core-Shutter`), the one the stimulation's
 config groups select.
+
+### Light held on between frames
+
+Some optogenetic tools need light all the time, not a pulse per
+timepoint. With `stimulation_timing = "hold"` a stimulation does not
+expose anything: it sets the stimulation's presets, its pattern is already
+on the DMD, and the light is switched on and left on. Before each imaging
+frame the held shutters close (`hold_close_for_imaging = false` leaves them
+open and relies on the imaging presets, a dichroic or turret move, to keep
+the stimulation light off the sample) and the imaging presets are set. Once
+the imaging visit is over, which is when nothing else is queued or the next
+frame is not due for half a second, the last stimulation's presets come
+back and the shutters open again. A new pattern at the next stimulation
+replaces the DMD image without switching the light off.
+
+- `hold_shutters` names the shutter devices to keep open, for example the
+  light source of each DMD. Empty: the current shutter (`Core-Shutter`) the
+  stimulation's presets select.
+- No stimulation frame is taken: set `save = false` in `[stimulation]`
+  (`pyclm check` says so), and a method cannot read the stimulation frame.
+- The light is on only while the stage is on the field. A stage move to
+  another position closes the held shutters until the next stimulation
+  there, so for constant light run one position per run. `pyclm check`
+  warns when a held-light run has more than one position.
+- The end of the run, a stop and an error all close the held shutters and
+  blank the DMDs. The run's summary line in `log.log` reports how long the
+  light was interrupted and the lit fraction of the run.
+
+### Commands before and after every run
+
+`[hooks]` runs the rig's own commands around each hardware run, without a
+watcher or wrapper script:
+
+```toml
+[hooks]
+on_start = ['python "C:\rig\tools\cam_keep_cold.py" --wait']
+on_exit = [
+    'python "C:\rig\tools\all_off.py" --no-dmd',
+    'python "C:\rig\tools\cam_keep_cold.py"',
+]
+timeout_seconds = 300   # per command
+run_on_dry = false      # dry runs skip the hooks unless true
+```
+
+- `on_start` runs before the microscope is loaded. A command that fails or
+  times out stops the run.
+- `on_exit` runs after the microscope's devices are released (so a command
+  can open the camera or a port), however the run ended: finished, stopped,
+  an error or Ctrl+C. A failing command is logged and the next one runs.
+- Commands are full command lines, run through the shell in the directory of
+  `pyclm_config.toml`. Use absolute paths for scripts that expect their own
+  working directory. Each gets `PYCLM_RUN_DIR`, `PYCLM_HOOK` and, for
+  `on_exit`, `PYCLM_OUTCOME` (`finished`, `stopped`, `crashed`,
+  `interrupted`) in its environment, so a script can act on how the run
+  ended.
+- Output goes to `log.log`; each command's exit code and time go to
+  `run_record.json` under `hooks`.
+- Nothing runs when the process is killed outright or the computer loses
+  power. Put the steps that make the rig safe in `on_start` as well, so the
+  next run cleans up after one that died.
 
 If your microscope has no SLM, set the shape to the physical DMD resolution anyway — PyCLM will skip hardware calls when no SLM device is detected.
 
@@ -173,7 +251,24 @@ exposure = 100
     Channel = "DMD2_405"   # the preset that routes that DMD's light source to the sample
 ```
 
-One experiment drives one DMD; two experiments of one run can drive two.
+One experiment usually drives one DMD, and two experiments of one run can
+drive two. An experiment can also drive several DMDs at once, for example
+two wavelengths patterned on one field:
+
+```toml
+[stimulation]
+slm = ["DMD_650", "DMD_750"]   # one [slm.<label>] table each
+```
+
+Its pattern method then returns one plane per DMD, an `(n, H, W)` array in
+camera coordinates with plane k going to the k-th label, and each plane goes
+through its own DMD's affine. A 2D pattern goes to every DMD. The DMDs must
+have one shape, the output must be OME-Zarr, and grid positions are not
+supported. The store records each DMD's label, shape and affine as `slms`
+in its attributes; each pattern's DMD images are stored one after the other,
+with ids `<pattern id>:<label>`, and the camera-space pattern keeps its
+planes. A table for MicroManager's default SLM is accepted when every
+experiment names its SLM (otherwise PyCLM refuses to start, as below).
 The stimulation's config groups do everything else the second light path
 needs (its light source as `Core-Shutter`, mirrors, filters), as for a single
 DMD. All DMDs in use are blanked when a run starts and ends, and each
@@ -240,7 +335,7 @@ PyCLM needs to know how to move to an imaging position on your hardware. Three c
 Name it in `pyclm_config.toml`; this is what `pyclm run` uses:
 
 ```toml
-position_mover = "pfs"     # or "basic" (the default)
+position_mover = "pfs"     # or "pfs_keep", or "basic" (the default)
 ```
 
 `pyclm check` prints the mover it resolved to. In code, a mover instance
@@ -377,7 +472,7 @@ Shutter = "Open"
 [imaging]
 exposure = 50       # exposure time in milliseconds
 every_t = 1         # acquire every N timepoints (1 = every timepoint)
-save = true         # write to HDF5
+save = true         # write to the output store
 binning = 1         # camera binning (1, 2, or 4)
 
 [imaging.config_groups]
@@ -475,10 +570,10 @@ PyCLM writes output files alongside the configuration files:
 
 ```
 experiment_dir/
-├── feedback_ctrl.pos1.hdf5        # or feedback_ctrl.pos1.zarr/ with format = "ome-zarr"
-├── feedback_ctrl.pos2.hdf5
-├── open_loop.pos1.hdf5
-├── feedback_ctrl.pos1_imaging.tif # ImageJ hyperstacks, exported when the run ends
+├── feedback_ctrl.pos1.zarr/
+├── feedback_ctrl.pos2.zarr/
+├── open_loop.pos1.zarr/
+├── feedback_ctrl.pos1_imaging.tif # ImageJ hyperstacks, with export_imagej = true or pyclm export
 ├── frames.parquet / frames.csv    # (ome-zarr) one row per frame and stimulation event
 ├── plan.useq.yaml                 # the acquisition plan PyCLM derived from your files
 └── log.log
@@ -487,7 +582,7 @@ experiment_dir/
 `plan.useq.yaml` is a [useq-schema](https://pymmcore-plus.github.io/useq-schema/)
 `MDASequence` describing every position, channel, exposure and the timing,
 plus PyCLM's own settings under `metadata.pyclm`. It is also stored inside
-each HDF5 file. Keep it with the data: it is the exact record of what was
+each output store. Keep it with the data: it is the exact record of what was
 scheduled.
 
 ---
@@ -580,7 +675,7 @@ run_pyclm(
 )
 ```
 
-The experiment can be aborted at any time with `Ctrl+C`. Data already written to HDF5 is not lost.
+The experiment can be aborted at any time with `Ctrl+C`. Data already written is not lost.
 
 ---
 

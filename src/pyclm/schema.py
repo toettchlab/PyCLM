@@ -73,12 +73,33 @@ def _check_version(v: int) -> int:
     return v
 
 
+def split_device_property(key: str) -> tuple[str, str]:
+    """
+    ``"Device-Property"`` -> ``("Device", "Property")``. A device label or
+    property name that contains a dash (NI-DAQ outputs such as
+    ``Dev1-AO0``) is written with ``::`` between the two instead:
+    ``"Dev1-AO0::Voltage"``.
+    """
+    if "::" in key:
+        device, _, prop = key.partition("::")
+    elif key.count("-") == 1:
+        device, _, prop = key.partition("-")
+    else:
+        raise ValueError(
+            f'device property key {key!r} must be written "Device-Property", or '
+            '"Device::Property" when the device or property name contains a dash'
+        )
+    if not device or not prop:
+        raise ValueError(
+            f'device property key {key!r} must be written "Device-Property" '
+            '(or "Device::Property")'
+        )
+    return device, prop
+
+
 def _check_device_properties(table: dict) -> dict:
     for key in table:
-        if key.count("-") != 1 or not all(key.split("-")):
-            raise ValueError(
-                f'device property key {key!r} must be written "Device-Property"'
-            )
+        split_device_property(key)
     return table
 
 
@@ -234,11 +255,20 @@ class Stimulation(Strict):
         True, description="record the camera frame taken during stimulation"
     )
     binning: int | None = Field(None, ge=1, description="default: the imaging binning")
-    slm: str | None = Field(
+    slm: str | list[str] | None = Field(
         None,
         description="the MicroManager SLM (DMD) device this experiment's pattern goes "
         "to, one of the [slm.<label>] tables of pyclm_config.toml; default: "
-        "MicroManager's SLM device (Core-SLM), with the top-level affine_transform",
+        "MicroManager's SLM device (Core-SLM), with the top-level affine_transform. "
+        "A list of labels drives several DMDs at once: the pattern method returns "
+        "one plane per DMD, (n, H, W), plane k going to the k-th label",
+    )
+    order: Literal["first", "last"] = Field(
+        "first",
+        description='when the stimulation frame is taken at a position: "first" '
+        '(before the imaging channels, the default) or "last" (after them, so each '
+        "timepoint's images are taken before its light; the DMD is set just before "
+        "the stimulation frame)",
     )
     config_groups: dict[str, str] = Field(
         default_factory=dict, description="group = preset"
@@ -250,6 +280,13 @@ class Stimulation(Strict):
     @model_validator(mode="after")
     def _props(self):
         _check_device_properties(self.device_properties)
+        if isinstance(self.slm, list):
+            if not self.slm:
+                raise ValueError("slm: an empty list; name at least one SLM")
+            if len(set(self.slm)) != len(self.slm):
+                raise ValueError(f"slm: a label appears twice in {self.slm}")
+            if len(self.slm) == 1:
+                self.slm = self.slm[0]
         return self
 
 
@@ -579,6 +616,7 @@ class ExperimentConfig(Strict):
             tracking=tracking,
             segmentations=segmentations,
             slm=self.stimulation.slm,
+            stimulation_order=self.stimulation.order,
         )
 
     @classmethod
@@ -639,8 +677,10 @@ class ScheduleConfig(Strict):
 class OutputConfig(Strict):
     """``[output]`` of ``pyclm_config.toml``."""
 
-    format: Literal["ome-zarr", "hdf5"] = Field(
-        "ome-zarr", description="storage format"
+    format: Literal["ome-zarr"] = Field(
+        "ome-zarr",
+        description="storage format (HDF5 writing was removed in 1.3.0; "
+        "pyclm.io still reads HDF5 runs)",
     )
     pattern_policy: Literal["on_change", "imaging", "none"] = Field(
         "on_change",
@@ -649,8 +689,21 @@ class OutputConfig(Strict):
         "is saved (imaging), or none",
     )
     export_imagej: bool = Field(
-        True, description="write ImageJ hyperstacks when the run ends"
+        False,
+        description="write ImageJ hyperstacks next to the data when the run ends, "
+        "after the microscope is free for the next run (off by default: the "
+        "stores hold the same frames, and `pyclm export` writes the stacks later)",
     )
+
+    @field_validator("format", mode="before")
+    @classmethod
+    def _hdf5_removed(cls, value):
+        if value == "hdf5":
+            raise ValueError(
+                'PyCLM 1.3.0 no longer writes HDF5; set format = "ome-zarr" or '
+                "remove the line (old HDF5 runs can still be read and exported)"
+            )
+        return value
 
 
 class AcquisitionConfig(Strict):
@@ -672,11 +725,27 @@ class AcquisitionConfig(Strict):
         description="how a frame is taken: snapImage, or a one-image sequence "
         "acquisition, which some cameras start faster",
     )
-    stimulation_timing: Literal["camera", "shutter"] = Field(
+    stimulation_timing: Literal["camera", "shutter", "hold"] = Field(
         "camera",
-        description="how a stimulation is timed: by a camera exposure, or, when its "
+        description="how a stimulation is timed: by a camera exposure; or, when its "
         "frame is not saved and no method reads it, by holding the current shutter "
-        "open for the exposure without the camera",
+        'open for the exposure without the camera ("shutter"); or "hold": the '
+        "stimulation light is switched on at each stimulation and stays on, "
+        "interrupted only while imaging frames are taken (stimulation frames are "
+        "not taken; one field per run)",
+    )
+    hold_shutters: list[str] = Field(
+        default_factory=list,
+        description='stimulation_timing = "hold": the MicroManager shutter devices '
+        "held open while the light is on (for example one per DMD light source); "
+        "empty: the current shutter (Core-Shutter) the stimulation's presets select",
+    )
+    hold_close_for_imaging: bool = Field(
+        True,
+        description='stimulation_timing = "hold": close the held shutters while '
+        "imaging frames are taken; false leaves them open and relies on the imaging "
+        "presets (a dichroic or turret move) to keep the stimulation light off the "
+        "sample",
     )
     reapply_camera_settings: bool = Field(
         False,
@@ -688,6 +757,34 @@ class AcquisitionConfig(Strict):
         ge=0,
         description="seconds to wait after each focus step of a z-stack, after the "
         "hardware reports ready (the first slice settles like any frame)",
+    )
+
+
+class HooksConfig(Strict):
+    """
+    ``[hooks]`` of ``pyclm_config.toml``: commands of the rig run before the
+    hardware is loaded and after it is released, however the run ends.
+    """
+
+    on_start: list[str] = Field(
+        default_factory=list,
+        description="command lines run in order before the microscope is loaded "
+        "(for example: put the rig in a safe state, wait for the camera to cool); "
+        "a command that fails or times out stops the run",
+    )
+    on_exit: list[str] = Field(
+        default_factory=list,
+        description="command lines run in order after the microscope is released, "
+        "whether the run finished, was stopped or failed (for example: light "
+        "sources off, laser power to zero, camera cooler on); a failure is logged "
+        "and the next command still runs",
+    )
+    timeout_seconds: float = Field(
+        300.0, gt=0, description="seconds each command may take before it is stopped"
+    )
+    run_on_dry: bool = Field(
+        False,
+        description="run the hooks for dry runs too (default: hardware runs only)",
     )
 
 
@@ -749,19 +846,36 @@ class PyclmConfig(Strict):
         "adapters that share a vendor library which is not thread-safe (two DMDs "
         "of one vendor, for example)",
     )
+    device_working_dir: str | None = Field(
+        None,
+        description="the working folder while MicroManager loads and initializes "
+        "the devices; some vendor adapters (the Mightex Polygon) look for their SDK "
+        "folder there. Default: the MicroManager folder the adapters are loaded "
+        "from, as when the MicroManager GUI loads them; a path (relative to this "
+        'file) to use another folder; "." keeps the run\'s own working folder',
+    )
     focus_device: str = Field(
         "ZDrive", description="MicroManager focus (Z) device selected at start-up"
     )
     position_mover: str = Field(
         "basic",
         description='how the stage moves to a position: "basic" (XY then Z), "pfs" '
-        "(Nikon Perfect Focus: move, apply the PFS offset, wait for the lock), or "
+        "(Nikon Perfect Focus: move, apply the PFS offset, wait for the lock), "
+        '"pfs_keep" (as "pfs", but while the lock holds at the same offset only XY '
+        'moves and the lock is awaited; falls back to "pfs"), or '
         '"package.module:ClassName" for a custom PositionMover subclass',
     )
     settle_time_seconds: float = Field(
         1.0,
         ge=0,
         description="seconds to wait after the hardware reports ready, before each snap",
+    )
+    slm_await_seconds: float = Field(
+        5.0,
+        gt=0,
+        description="seconds the microscope waits for an experiment's pattern at a "
+        "stimulation before it keeps that experiment's current pattern or shows a "
+        "blank one",
     )
     reapply_config_groups: bool = Field(
         False,
@@ -783,6 +897,7 @@ class PyclmConfig(Strict):
     )
     acquisition: AcquisitionConfig = Field(default_factory=AcquisitionConfig)
     output: OutputConfig = Field(default_factory=OutputConfig)
+    hooks: HooksConfig = Field(default_factory=HooksConfig)
 
     @model_validator(mode="after")
     def _shape(self):
@@ -878,7 +993,7 @@ def _groups(table: dict[str, str]) -> list[ConfigGroup]:
 def _props(table: dict[str, Scalar]) -> list[DeviceProperty]:
     out = []
     for key, value in table.items():
-        device, prop = key.split("-", 1)
+        device, prop = split_device_property(key)
         out.append(DeviceProperty(device, prop, value, check_type(value)))
     return out
 

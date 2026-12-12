@@ -19,6 +19,9 @@ from pyclm.gui.widgets import (
     Minimap,
     RunOverview,
     StatusLine,
+    Timeline,
+    TimelineRow,
+    light_window,
     positions_from_directory,
     status_text,
 )
@@ -116,3 +119,109 @@ def test_status_line_widget(app):
     line = StatusLine()
     assert line.update_from({"t": 0, "timepoints": 2, "experiments": {}}) == "t 0/2"
     assert line.text() == "t 0/2"
+
+
+def test_timeline_progress_light_and_click(app, tmp_path):
+    tl = Timeline()
+    tl.resize(300, 60)
+    assert tl.label() == "no timepoints yet"
+    tl.set_run(120, 30.0)  # an hour, a timepoint every 30 s
+    tl.set_progress(59)
+    assert tl.label() == "t 60/120  (30 min of 1 h 00 min)"
+    tl.set_rows(
+        [
+            TimelineRow(
+                "bar", "#4e79a7", {t: 20 <= t < 40 for t in range(60)}, (20, 100)
+            ),
+            TimelineRow("dark", "#f28e2b", {t: False for t in range(60)}),
+        ]
+    )
+    assert tl.height() == 34 + 2 * (Timeline.ROW_H + 2)
+    tl.set_viewed(30)
+    tl.grab()  # paints without error
+    clicked = []
+    tl.timeClicked.connect(clicked.append)
+    from qtpy import QtCore, QtGui
+
+    for x in (4, 150, 400):
+        ev = QtGui.QMouseEvent(
+            QtCore.QEvent.MouseButtonPress,
+            QtCore.QPointF(x, 10),
+            QtCore.QPointF(x, 10),
+            QtCore.Qt.LeftButton,
+            QtCore.Qt.LeftButton,
+            QtCore.Qt.NoModifier,
+        )
+        tl.mousePressEvent(ev)
+    assert clicked == [0, 60, 119]
+
+
+def test_light_window_from_the_experiment_file(tmp_path):
+    (tmp_path / "bar.toml").write_text("[pattern]\nstart_min = 10\nstop_min = 40\n")
+    (tmp_path / "open.toml").write_text("[pattern]\nstart_min = 5\n")
+    (tmp_path / "plain.toml").write_text("[pattern]\nmethod = 'bar'\n")
+    assert light_window(tmp_path, "bar", 30.0) == (20, 80)
+    assert light_window(tmp_path, "open", 60.0) == (5, None)
+    assert light_window(tmp_path, "plain", 60.0) is None
+    assert light_window(tmp_path, "missing", 60.0) is None
+    assert light_window(tmp_path, "bar", None) is None
+
+
+def test_saturation_full_scale_plateau_and_clean():
+    import numpy as np
+
+    from pyclm.gui.readouts import clock_text, saturation
+
+    a = np.full((64, 64), 1000, np.uint16)
+    assert saturation(a) is None  # flat: not clipped
+    a[0, 0] = 65535
+    s = saturation(a)
+    assert s.reason == "full scale"
+    assert s.count == 1
+    b = np.random.default_rng(0).integers(500, 2000, (64, 64)).astype(np.uint16)
+    b[:5, :5] = 51500  # an EM-gain ceiling below full scale
+    s = saturation(b)
+    assert s.reason == "plateau"
+    assert s.value == 51500
+    assert s.count == 25
+    assert "25 px saturated" in s.text("545")
+    b[:5, :5] = 2100  # a few bright pixels of an ordinary frame
+    assert saturation(b) is None
+    assert saturation(np.zeros((4, 4), np.float32)) is None
+    assert (
+        clock_text(40, 300.0, "2026-12-11T14:32:05.120") == "t 40  3 h 20 min  14:32:05"
+    )
+    assert clock_text(3, None, None) == "t 3"
+    assert clock_text(None, 60.0, None) == ""
+
+
+def test_notes_in_viewer_toml(tmp_path):
+    from pyclm.gui.plate_map import read
+
+    (tmp_path / "viewer.toml").write_text(
+        '[[notes]]\ntext = "focus lost"\nposition = "a.00"\nt = 4\nuntil_t = 6\n'
+        '[[notes]]\ntext = "everywhere"\n'
+        '[[notes]]\ntext = "bad"\nuntil_t = 3\n'
+        '[[notes]]\nposition = "x"\n'
+    )
+    ann = read(tmp_path / "viewer.toml")
+    assert [n.text for n in ann.notes] == ["focus lost", "everywhere"]
+    assert len(ann.problems) == 2  # until_t without t; no text
+    assert [n.text for n in ann.notes_at("a.00", 5)] == ["focus lost", "everywhere"]
+    assert [n.text for n in ann.notes_at("a.00", 7)] == ["everywhere"]
+    assert [n.text for n in ann.notes_at("b.00", 5)] == ["everywhere"]
+    assert [n.text for n in ann.notes_of("a.00")] == ["focus lost"]
+
+
+def test_timeline_note_ticks(app):
+    from pyclm.gui.plate_map import Note
+
+    tl = Timeline()
+    tl.resize(408, 60)
+    tl.set_run(100, 60.0)
+    tl.set_notes([Note("a", t=50), Note("b"), Note("c", t=10, until_t=20)])
+    assert [n.text for n in tl.notes] == ["a", "c"]  # one without t: no tick
+    assert [n.text for n in tl.notes_near(4 + 400 * 50.5 / 100)] == ["a"]
+    assert [n.text for n in tl.notes_near(4 + 400 * 15 / 100)] == ["c"]
+    assert tl.notes_near(4 + 400 * 80 / 100) == []
+    tl.grab()  # paints without error

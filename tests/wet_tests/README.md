@@ -55,7 +55,6 @@ names the commit of the PyCLM checkout it ran against.
 |---|---|---|
 | 01_environment | the core loads, a snap through PyCLM | the microscope on, `config_template.toml` filled |
 | 02_open_loop_bar | the reference run, PFS per position | a two-position list, any sample |
-| 03_hdf5 | the same in HDF5 format 1 | the list of 02 |
 | 04_closed_loop_cellpose | cellpose + a per-cell method | live cells, a one-position list |
 | 05_tracking | 04 with tracking | the list of 04 |
 | 06_ktr | two segmentations of one channel | KTR cells, a one-position list |
