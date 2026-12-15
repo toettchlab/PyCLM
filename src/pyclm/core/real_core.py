@@ -188,6 +188,16 @@ class RealMicroscopeCore(MicroscopeCoreInterface):
     def getPixelSizeUm(self) -> float:
         return self._core.getPixelSizeUm()
 
+    def getPixelSizeAffine(self):
+        """
+        MicroManager's pixel-size affine for the current pixel-size preset.
+        Without this passthrough ``camera_to_stage_matrix`` finds no affine on
+        real hardware, and pattern methods and the tracker silently fall back to
+        pixel size x identity: on a microscope whose stage axes are flipped or
+        rotated against the camera, following then moves the wrong way.
+        """
+        return self._core.getPixelSizeAffine()
+
     def getROI(self):
         return self._core.getROI()
 
