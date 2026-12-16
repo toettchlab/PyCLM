@@ -94,6 +94,24 @@ class RealMicroscopeCore(MicroscopeCoreInterface):
                 return p
         return folders[0] if folders else None
 
+    def reloadDevice(self, label: str) -> None:
+        """
+        Unload one device and load and initialize it again, with the working
+        folder the configuration was loaded with. For a device whose link has
+        stopped working while its calls still return (the Mightex Polygon
+        after ``USB Write error``). A device without pre-initialization
+        properties only: none are set again.
+        """
+        core = self._core
+        library, name = core.getDeviceLibrary(label), core.getDeviceName(label)
+        was_slm = core.getSLMDevice() == label
+        core.unloadDevice(label)
+        with _working_dir(self._device_dir()):
+            core.loadDevice(label, library, name)
+            core.initializeDevice(label)
+        if was_slm:
+            core.setProperty("Core", "SLM", label)
+
     def getSLMDevice(self) -> str:
         return self._core.getSLMDevice()
 

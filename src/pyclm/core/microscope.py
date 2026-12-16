@@ -190,6 +190,16 @@ class MicroscopeProcess(BaseProcess):
         self.skipped_moves = 0
         self.skipped_acquisitions = 0
 
+        # a ConsoleWatch for an adapter that reports a dead SLM link only on
+        # the console (pyclm_config.toml slm_fault_reload); set by run_pyclm
+        self.console_watch = None
+        self._console_hits_seen = 0
+        self._last_slm_image: dict = {}
+        self.slm_faults = 0
+        self.slm_reloads_failed = 0
+        self.slm_reload_attempts = 6
+        self.slm_reload_retry_s = 10.0
+
         self.warned_binning = False
 
     # ------------------------------------------------------------ routing
@@ -763,13 +773,13 @@ class MicroscopeProcess(BaseProcess):
         elif isinstance(device, tuple):
             # an experiment on several DMDs: one image per DMD, in label order
             for dev, image in zip(device, pattern, strict=True):
-                self.core.setSLMImage(dev, image)
+                self._set_slm_image(dev, image)
             logger.info(
                 f"experiment {up_event.experiment_name}: set slm images on "
                 + ", ".join(repr(d) for d in device)
             )
         else:
-            self.core.setSLMImage(device, first)
+            self._set_slm_image(device, first)
             logger.info(
                 f"experiment {up_event.experiment_name}: set slm image"
                 + ("" if device == self.slm_device else f" on {device!r}")
@@ -916,10 +926,76 @@ class MicroscopeProcess(BaseProcess):
         stimulation is timed by the shutter (``stimulation_timing = "shutter"``)
         and nothing keeps or reads its frame.
         """
+        if aq_event.needs_slm:
+            # the adapter's message comes with the image write, which was
+            # before the stage move: checked here, light has not gone out yet
+            self._check_slm_fault()
         if self._light_only(aq_event):
             if self.expose_with_shutter(aq_event.exposure_time_ms):
                 return None
         return self.snap()
+
+    def _set_slm_image(self, device: str, image) -> None:
+        self.core.setSLMImage(device, image)
+        self._last_slm_image[device] = image
+
+    def _check_slm_fault(self) -> bool:
+        """
+        Reload the SLM devices when the console watch saw the adapter's fault
+        text since the last check, and show their last images again. True
+        when a fault was handled (whether or not the reload worked).
+        """
+        watch = self.console_watch
+        if watch is None:
+            return False
+        hits = watch.count()
+        if hits <= self._console_hits_seen:
+            return False
+        self._console_hits_seen = hits
+        self.slm_faults += 1
+        _, text = watch.hits[-1]
+        devices = [d for d in self._last_slm_image if d != "dummy"] or [
+            d for d in [self.slm_device] if d and d != "dummy"
+        ]
+        logger.error(
+            f"SLM fault: the device adapter printed {text!r} (fault {self.slm_faults} of "
+            f"this run); reloading {', '.join(devices) or 'no SLM device'}. Stimulations "
+            "since the adapter's previous image write may have had no light."
+        )
+        reload = getattr(self.core, "reloadDevice", None)
+        if reload is None:
+            logger.error("SLM fault: this microscope core cannot reload a device")
+            self.slm_reloads_failed += 1
+            return True
+        for device in devices:
+            for attempt in range(1, self.slm_reload_attempts + 1):
+                start = time()
+                try:
+                    reload(device)
+                    image = self._last_slm_image.get(device)
+                    if image is not None:
+                        self.core.setSLMImage(device, image)
+                    logger.error(
+                        f"SLM fault: {device} reloaded on attempt {attempt} in "
+                        f"{time() - start:.1f}s; its image is shown again"
+                    )
+                    break
+                except Exception as e:
+                    logger.error(
+                        f"SLM fault: reloading {device} failed on attempt {attempt} "
+                        f"of {self.slm_reload_attempts} ({e})"
+                    )
+                    sleep(self.slm_reload_retry_s)
+            else:
+                self.slm_reloads_failed += 1
+                logger.error(
+                    f"SLM fault: {device} did not come back; the run goes on WITHOUT "
+                    "stimulation light until the devices are loaded again"
+                )
+        # the reload's own writes may print the text again: not a new fault
+        sleep(0.2)
+        self._console_hits_seen = watch.count()
+        return True
 
     def _light_only(self, aq_event: AcquisitionEvent) -> bool:
         if self.stimulation_timing != "shutter" or not aq_event.needs_slm:

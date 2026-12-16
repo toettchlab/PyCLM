@@ -239,6 +239,16 @@ def run_pyclm(
             schedule = schedule_from_directory(base_path)
         record["schedule"] = schedule
 
+        console_watch = None
+        if config.slm_fault_texts and not dry:
+            # before the devices load: an adapter finds the console when it loads
+            from .core.console_watch import ConsoleWatch
+
+            console_watch = ConsoleWatch(config.slm_fault_texts)
+            logger.info(
+                f"console watch: an SLM fault is {config.slm_fault_texts} on the console"
+            )
+
         c = Controller(
             config.config_path,
             dry,
@@ -253,6 +263,11 @@ def run_pyclm(
             parallel_device_initialization=config.parallel_device_initialization,
             device_working_dir=_device_working_dir(config, config_path),
         )
+
+        if console_watch is not None:
+            # messages printed while the devices loaded are not faults of the run
+            c.microscope.console_watch = console_watch
+            c.microscope._console_hits_seen = console_watch.count()
 
         # register any custom methods
         if segmentation_methods is not None:

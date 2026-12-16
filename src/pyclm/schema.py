@@ -803,6 +803,14 @@ class PyclmConfig(Strict):
         "1.2; by default a group already at the wanted preset is not set again "
         "(each setConfig + waitForSystem costs 30-170 ms even when nothing changes)",
     )
+    slm_fault_texts: list[str] = Field(
+        default_factory=list,
+        description="console messages of a device adapter that mean the SLM (DMD) has "
+        "stopped showing images while its calls still return, for example "
+        '["USB Write error"] for the Mightex Polygon. When one is printed during a '
+        "run, PyCLM logs an error, reloads the SLM device and shows its image again "
+        "before the next stimulation. Empty (the default): the console is not watched",
+    )
     camera_roi: list[int] | None = Field(
         None,
         description="camera ROI [x, y, width, height] in unbinned pixels, set when a run "
