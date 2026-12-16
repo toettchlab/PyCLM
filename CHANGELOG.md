@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.3.1 — 2026-12-16 (bug fix: stage moves on real microscopes)
+
+- **Fixed: the camera-to-stage affine is read on real hardware.**
+  `RealMicroscopeCore` did not forward `getPixelSizeAffine`, so on a real
+  microscope PyCLM never found Micro-Manager's pixel-size affine and fell
+  back, without a warning, to pixel size x identity. Every stage move a
+  pattern method computes (`recenter`, `drift_correct`, anything using
+  `PatternMethod.camera_to_stage`) and the tracker's id-preserving shift
+  then assumed the camera and stage axes agree. On a microscope whose
+  camera y axis runs against the stage (for example a Nikon Ti2 at 10x),
+  following moved the stage the wrong way in y. Dry runs were not
+  affected. Found and fixed by @dralber (#86). A test now checks the
+  affine through `RealMicroscopeCore`.
+- If your pixel-size calibration in Micro-Manager is rotated or wrong, stage
+  moves now follow it: check the affine of each objective's pixel-size
+  preset before a run that moves the stage (`pyclm check` warns when the
+  presets map the camera axes differently from each other).
+
 ## 1.3.0 — 2026-12-12 (OME-Zarr only, scope tools, live viewer)
 
 Two changes a user will notice first:
