@@ -38,6 +38,20 @@ class CellposeResource(SharedSegmentationResource):
 
         return cellpose_out[0]
 
+    def eval_stack(self, data, **cellpose_kwargs):
+        """
+        Masks for a z-stack, ``(z, height, width)`` or
+        ``(z, height, width, channel)``: Cellpose's own 3D segmentation
+        (``do_3D``) or slice-by-slice masks stitched by overlap
+        (``stitch_threshold``); returns ``(z, height, width)`` labels.
+        """
+        data = np.asarray(data)
+        channel_axis = -1 if data.ndim == 4 else None
+        cellpose_out = self.model.eval(
+            data, channel_axis=channel_axis, z_axis=0, **cellpose_kwargs
+        )
+        return cellpose_out[0]
+
 
 class CellposeResourceRequest(SharedSegmentationResourceRequest):
     def __init__(self, model_name, use_gpu):
@@ -69,6 +83,9 @@ class CellposeSegmentationMethod(SegmentationMethod):
         auto_normalize=False,
         percentile_low=1.0,
         percentile_high=99.0,
+        do_3D=True,
+        anisotropy=None,
+        stitch_threshold=0.0,
         **kwargs,
     ):
         """
@@ -80,6 +97,12 @@ class CellposeSegmentationMethod(SegmentationMethod):
             of normlow / normhigh
         :param percentile_low: with auto_normalize, the percentile mapped to 0
         :param percentile_high: with auto_normalize, the percentile mapped to 1
+        :param do_3D: for a z-stack, Cellpose's 3D segmentation (false:
+            each slice in 2D, stitched by ``stitch_threshold``)
+        :param anisotropy: for a z-stack, z step over pixel size (Cellpose's
+            ``anisotropy``; default: Cellpose's, 1)
+        :param stitch_threshold: with ``do_3D = false``, the mask overlap
+            (IoU) that joins masks of neighboring slices
         """
         super().__init__(experiment_name)
 
@@ -99,6 +122,16 @@ class CellposeSegmentationMethod(SegmentationMethod):
             raise ValueError(
                 f"normlow and normhigh give {lists[0]} and {lists[1]} values; "
                 "give one per listed channel"
+            )
+
+        self.do_3D = bool(do_3D)
+        self.anisotropy = None if anisotropy is None else float(anisotropy)
+        self.stitch_threshold = float(stitch_threshold)
+        if not self.do_3D and self.stitch_threshold <= 0:
+            logger.warning(
+                f"{experiment_name}: cellpose do_3D = false with stitch_threshold "
+                "= 0 labels every slice separately; set stitch_threshold (e.g. "
+                "0.5) to join an object across slices"
             )
 
         self.cellpose_resource = None
@@ -132,6 +165,19 @@ class CellposeSegmentationMethod(SegmentationMethod):
         )
 
         return masks
+
+    def segment_stack(self, data):
+        """3D labels ``(z, height, width)`` of a z-stack (see ``do_3D``)."""
+        assert self.initialized, "model was not yet provided a shared CellposeResource"
+        data = np.asarray(data)
+        kwargs = {
+            "normalize": self.normalization_for(data[0]),
+            "do_3D": self.do_3D,
+            "stitch_threshold": 0.0 if self.do_3D else self.stitch_threshold,
+        }
+        if self.anisotropy is not None:
+            kwargs["anisotropy"] = self.anisotropy
+        return self.cellpose_resource.eval_stack(data, **kwargs)
 
 
 def normalization(
@@ -183,6 +229,10 @@ class EmbryoSegmentationMethod(CellposeSegmentationMethod):
         self.ideal_size = ideal_size
         self.cached_result = None
         self.do_cache = cache_result
+
+    def segment_stack(self, data):
+        """The embryo mask of the stack's maximum projection."""
+        return SegmentationMethod.segment_stack(self, data)
 
     def segment(self, data):
         # use cached result if caching (e.g. because embryo doesn't move)

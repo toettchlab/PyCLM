@@ -45,6 +45,9 @@ class CadenceGroup:
     timepoints: int  # slots on the compact time axis
     binning: int
     plan_timepoints: int
+    # a z-stacked group: the focus offsets (um) from the home z of every
+    # channel in it; its image has a z axis, (t, c, z, y, x)
+    z_offsets_um: tuple[float, ...] | None = None
 
     def local_index(self, t: int) -> int | None:
         """Slot on the compact axis for plan timepoint ``t``, or None if not scheduled."""
@@ -64,7 +67,9 @@ class CadenceGroup:
 
 def cadence_groups(plan: AcquisitionPlan, experiment: str) -> list[CadenceGroup]:
     """
-    Group the saved channels of ``experiment`` by ``every_t``.
+    Group the saved channels of ``experiment`` by ``every_t`` and z-stack
+    (channels with the same slices share a group; the stimulation frame is
+    never stacked).
 
     The stimulation camera frame is included only when ``stimulation.save`` is
     set; it joins the group of its cadence (its own group if no imaging
@@ -77,22 +82,32 @@ def cadence_groups(plan: AcquisitionPlan, experiment: str) -> list[CadenceGroup]
     meta_t_delay = int(exp.t_delay)
     meta_t_stop = int(exp.t_stop)
 
-    by_cadence: dict[int, list[str]] = {}
+    by_cadence: dict[tuple, list[str]] = {}
     for channel in plan.channels(experiment):
         is_stim = channel == stim_name
         if is_stim and not exp.stimulation.save:
             continue
-        by_cadence.setdefault(plan.every_t(experiment, channel), []).append(channel)
+        z = None if is_stim else _z_offsets(plan, experiment, channel)
+        key = (plan.every_t(experiment, channel), z)
+        by_cadence.setdefault(key, []).append(channel)
 
     imaging_channels = [c for c in plan.channels(experiment) if c != stim_name]
     first_imaging = imaging_channels[0] if imaging_channels else None
 
     groups = []
-    # the group holding the first imaging channel comes first, then by cadence
+    names: set[str] = set()
+    # the group holding the first imaging channel comes first, then by
+    # cadence, unstacked before stacked
     ordered = sorted(
-        by_cadence.items(), key=lambda kv: (first_imaging not in kv[1], kv[0])
+        by_cadence.items(),
+        key=lambda kv: (
+            first_imaging not in kv[1],
+            kv[0][0],
+            kv[0][1] is not None,
+            kv[0][1] or (),
+        ),
     )
-    for every_t, channels in ordered:
+    for (every_t, z), channels in ordered:
         # stimulation frame last within its group
         channels = [c for c in channels if c != stim_name] + [
             c for c in channels if c == stim_name
@@ -102,7 +117,12 @@ def cadence_groups(plan: AcquisitionPlan, experiment: str) -> list[CadenceGroup]
         elif channels == [stim_name]:
             name = "stim"
         else:
-            name = f"imaging_every{every_t}"
+            name = f"imaging_every{every_t}" + ("_stack" if z else "")
+        base_name, k = name, 2
+        while name in names:
+            name = f"{base_name}_{k}"
+            k += 1
+        names.add(name)
 
         binnings = {plan.imaging_config(experiment, c).binning for c in channels}
         if len(binnings) != 1:
@@ -128,9 +148,22 @@ def cadence_groups(plan: AcquisitionPlan, experiment: str) -> list[CadenceGroup]
                 timepoints=timepoints,
                 binning=int(binnings.pop()),
                 plan_timepoints=plan.timepoints,
+                z_offsets_um=z,
             )
         )
     return groups
+
+
+def _z_offsets(plan: AcquisitionPlan, experiment: str, channel: str):
+    z = getattr(plan.imaging_config(experiment, channel), "z_offsets_um", None)
+    return tuple(float(v) for v in z) if z else None
+
+
+def z_step_um(offsets) -> float:
+    """The spacing of a z-stack's slices (1.0 for a single slice)."""
+    if not offsets or len(offsets) < 2:
+        return 1.0
+    return float(abs(offsets[1] - offsets[0])) or 1.0
 
 
 def image_shape(

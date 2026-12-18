@@ -15,6 +15,24 @@ from .events import AcquisitionEvent
 from .kinds import DEFAULT_SEGMENTATION, seg_kind
 
 
+def project_stack(image: np.ndarray) -> np.ndarray:
+    """The maximum projection of a ``(z, ...)`` stack along z."""
+    return np.asarray(image).max(axis=0)
+
+
+def frame_plane(data) -> np.ndarray:
+    """
+    A frame's data in camera coordinates (2D): the maximum projection of a
+    z-stack, the frame itself otherwise. Pattern methods and trackers work
+    on this; the stack itself stays in ``data.data``.
+    """
+    image = data.data
+    event = getattr(data, "event", None)
+    if getattr(event, "is_stack", False) and np.ndim(image) >= 3:
+        return project_stack(image)
+    return image
+
+
 class EventSLMPattern:
     """
     The SLM buffer's reply to an update-pattern handshake: the DMD image to

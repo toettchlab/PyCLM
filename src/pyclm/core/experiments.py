@@ -50,6 +50,7 @@ class ImagingConfig:
         config_groups: list[ConfigGroup] | None = None,
         device_properties: list[DeviceProperty] | None = None,
         save=True,
+        z_offsets_um: list[float] | None = None,
     ):
         self.channel_id = uuid4()
         self.experiment_name = experiment_name
@@ -57,6 +58,9 @@ class ImagingConfig:
         self.every_t = every_t
         self.save = save
         self.binning = binning
+        # a z-stack: focus offsets (um) from the position's home z, one frame
+        # per offset; None takes one frame at the home z
+        self.z_offsets_um = z_offsets_um
 
         self._config_groups = make_configgroup_dict(config_groups)
         self._device_properties = make_deviceproperty_dict(device_properties)
@@ -92,6 +96,7 @@ class ImagingConfig:
             "every_t": self.every_t,
             "save": self.save,
             "binning": self.binning,
+            "z_offsets_um": self.z_offsets_um,
             "config_groups": [
                 {"group": c.group, "config": c.config} for c in self.get_config_groups()
             ],
@@ -142,10 +147,14 @@ class SegmentationConfig(MethodBasedConfig):
         save_output: bool = True,
         every_t=1,
         channels: list[str] | None = None,
+        z_projection: str = "none",
         **kwargs,
     ):
         super().__init__(method_name, save_output, every_t, **kwargs)
         self.channels = list(channels) if channels else None
+        # what the method gets from a z-stack: the stack ("none") or its
+        # maximum projection ("max")
+        self.z_projection = z_projection
 
     def inputs_for(self, channel: str) -> list[str]:
         """The channels read to segment ``channel``, in the order the method sees them."""
@@ -154,6 +163,7 @@ class SegmentationConfig(MethodBasedConfig):
     def as_dict(self):
         out = super().as_dict()
         out["channels"] = self.channels
+        out["z_projection"] = self.z_projection
         return out
 
 
