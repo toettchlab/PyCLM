@@ -30,11 +30,9 @@ follows a run from description to export.
 
 ## How PyCLM works
 
-Experiments are written as short TOML files, so running a new one needs no
-programming; a new kind of light rule is a small Python class. Microscope
-control, segmentation, tracking, pattern generation and saving run as
-separate processes in parallel, so the microscope rarely waits and the
-number of simultaneous experiments is limited mainly by the hardware. Data
+Experiments are written as short TOML files, and new stimulation patterns are short python snippets. 
+Microscope control, segmentation, tracking, pattern generation and saving run as
+separate processes in parallel, to maximize use of the microscope by running multiple experiments simultaneously. Data
 is written as the run goes, as OME-Zarr, and `pyclm export` writes ImageJ
 hyperstacks.
 
