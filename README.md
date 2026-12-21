@@ -10,11 +10,11 @@ imaging position gets its own light pattern, projected through a DMD, that
 can be fixed, change over time, follow individual cells, or respond to what
 the cells are doing.
 
-## Using PyCLM with Claude Code
+## Install PyCLM with Claude Code
 
 PyCLM ships a plugin for [Claude Code](https://claude.com/claude-code)
 that sets PyCLM up on a microscope and designs, checks, runs, follows and
-exports experiments with you, using the `pyclm` commands below.
+exports experiments with you, using the `pyclm` commands.
 With [Claude Code installed](https://code.claude.com/docs/en/setup), add the
 marketplace and install the plugin in a terminal:
 
@@ -40,22 +40,9 @@ hyperstacks.
 
 ![](https://raw.githubusercontent.com/toettchlab/PyCLM/main/documentation/imgs/pyclm-overview.png "PyCLM Overview")
 
-## Start here
-
-| I want to... | Go to |
-|---|---|
-| Set up and run experiments with Claude Code | **[Setting up a new microscope with PyCLM + Claude](https://pyclm.readthedocs.io/en/latest/agent_install.html)**, then [A run, step by step](https://pyclm.readthedocs.io/en/latest/agent_run.html) |
-| Know what Claude asks me to approve | [What you approve](https://pyclm.readthedocs.io/en/latest/agent_approvals.html) |
-| See what light patterns PyCLM can make | **[Method zoo](https://pyclm.readthedocs.io/en/latest/method_zoo.html)**: every built-in pattern method on a sample image, with a `[pattern]` table to copy |
-| Try it without a microscope | The demo below |
-| Set PyCLM up on my microscope | [With Claude](https://pyclm.readthedocs.io/en/latest/agent_install.html), or [by hand](https://pyclm.readthedocs.io/en/latest/first_time_setup.html) |
-| Look up a command or setting | [The `pyclm` command](https://pyclm.readthedocs.io/en/latest/command_line.html), [`pyclm_config.toml`](https://pyclm.readthedocs.io/en/latest/pyclm_config.html), [Experiment TOMLs](https://pyclm.readthedocs.io/en/latest/experiment_tomls.html) |
-| Write my own light rule | [Custom pattern methods](https://pyclm.readthedocs.io/en/latest/custom_pattern_methods.html) |
-| Open the data from a run | [Data format and export](https://pyclm.readthedocs.io/en/latest/data_format.html) |
-
 The full documentation is at [pyclm.readthedocs.io](https://pyclm.readthedocs.io/en/latest/).
 
-## Install and try it yourself
+## Install pyclm directly
 
 ```bash
 pip install "closed-loop-microscopy[gui]"
