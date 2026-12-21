@@ -753,6 +753,25 @@ def test_the_controller_reads_the_pixel_size_affine():
     assert camera_to_stage_matrix(object()) is None
 
 
+def test_the_real_core_forwards_the_pixel_size_affine():
+    # 1.3.1: RealMicroscopeCore did not forward getPixelSizeAffine, so on real
+    # hardware the affine was never read and stage moves used pixel size x
+    # identity (the wrong way on a scope whose camera y runs against the stage).
+    from pyclm.controller import camera_to_stage_matrix
+    from pyclm.core.real_core import RealMicroscopeCore
+
+    class FakeCMM:
+        def getPixelSizeAffine(self):
+            return (0.64464, -0.00621, 0.0, -0.0054, -0.64418, 0.0)
+
+    core = RealMicroscopeCore.__new__(RealMicroscopeCore)
+    core._core = FakeCMM()
+    assert camera_to_stage_matrix(core) == (
+        (0.64464, -0.00621),
+        (-0.0054, -0.64418),
+    )
+
+
 def test_dose_grid_takes_a_period_per_block():
     m = make(
         "dose_grid",
