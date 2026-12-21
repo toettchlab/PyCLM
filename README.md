@@ -15,6 +15,23 @@ the cells are doing.
 PyCLM ships a plugin for [Claude Code](https://claude.com/claude-code)
 that sets PyCLM up on a microscope and designs, checks, runs, follows and
 exports experiments with you, using the `pyclm` commands below.
+With [Claude Code installed](https://code.claude.com/docs/en/setup), add the
+marketplace and install the plugin in a terminal:
+
+```bash
+claude plugin marketplace add toettchlab/PyCLM
+claude plugin install pyclm@pyclm-plugins
+claude plugin list                     # pyclm@pyclm-plugins should be listed
+```
+
+Inside a Claude Code session the same steps are
+`/plugin marketplace add toettchlab/PyCLM` and
+`/plugin install pyclm@pyclm-plugins`; `/plugin` shows what is installed.
+To update: `claude plugin marketplace update pyclm-plugins`, then
+`claude plugin update pyclm@pyclm-plugins`. Claude installs PyCLM itself
+if it is missing; to install it by hand, see
+[Install and try it yourself](#install-and-try-it-yourself).
+
 [Setting up a new microscope with PyCLM + Claude](https://pyclm.readthedocs.io/en/latest/agent_install.html)
 takes three steps to install; [A run, step by step](https://pyclm.readthedocs.io/en/latest/agent_run.html)
 follows a run from description to export.
